@@ -461,28 +461,42 @@ public:
    //--- close is included in the loss streak and results ledger.
    void SyncPositionTracking(void)
      {
-      if(!m_ready || m_openPosId>0)
+      if(!m_ready)
          return;
       ulong ticket=0;
       int dir=0;
       datetime opened=0;
       if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
          return;
-      m_openPosId=PositionGetInteger(POSITION_IDENTIFIER);
-      m_openTime=opened;
-      m_openObId=0;
-      m_openScore=0.0;
+
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      bool recovered=(m_openPosId<=0);
+      if(!recovered && identifier!=m_openPosId)
+         return; // do not attach another position to this trade's result record
+
+      if(recovered)
+        {
+         m_openPosId=identifier;
+         m_openTime=opened;
+         m_openObId=0;
+         m_openScore=0.0;
+        }
+
+      // Re-evaluate the exposure after partial fills/volume changes. Do not overwrite
+      // the original R denominator after the stop has already been moved to breakeven.
       double sl=PositionGetDouble(POSITION_SL);
       double entry=PositionGetDouble(POSITION_PRICE_OPEN);
       double volume=PositionGetDouble(POSITION_VOLUME);
       if(sl>0.0)
         {
-         double risk=0.0;
-         if(LossAtStop(dir,volume,entry,sl,risk))
-            m_openRiskMoney=risk;
+         double currentRisk=0.0;
+         if(LossAtStop(dir,volume,entry,sl,currentRisk))
+            m_openRiskMoney=currentRisk;
         }
-      PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; estimated risk %.2f",
-                  m_openPosId,m_openRiskMoney);
+
+      if(recovered)
+         PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; estimated risk %.2f",
+                     m_openPosId,m_openRiskMoney);
      }
 
    //--- A signal is sized and margin-checked before an order request is sent.
