@@ -1394,8 +1394,8 @@ bool ValidateDirectionalInputs(void)
 
 string DirectionalStatusText(void)
   {
-   string mode=(InpTestDirectionMode==SMC_TEST_BUY_ONLY) ? "BUY only" :
-               (InpTestDirectionMode==SMC_TEST_SELL_ONLY ? "SELL only" : "BUY + SELL");
+   string mode=(!MQLInfoInteger(MQL_TESTER) || InpTestDirectionMode==SMC_TEST_BOTH) ? "BUY + SELL" :
+               (InpTestDirectionMode==SMC_TEST_BUY_ONLY ? "BUY only (tester)" : "SELL only (tester)");
    string htf=InpHigherTrendConfirm ? SMC_TFText(ResolveHigherTrendTF()) : "OFF";
    return StringFormat("Directional: %s | OB trend %s (%d bars / %.2f ATR) | efficiency %s | HTF %s | structure %s",
                        mode,InpTrendFilter ? "ON" : "OFF",InpTrendBars,InpTrendATRMult,
@@ -1429,7 +1429,9 @@ void BuildConnSettings(SConnSettings &s, const datetime windowStart)
    s.higherTrendATRMult = InpHigherTrendATRMult;
    s.higherTrendATRPeriod = InpHigherTrendATRPeriod;
    s.structureFilter  = InpStructureAlignment;
-   s.directionMode    = InpTestDirectionMode;
+   // The BUY-only / SELL-only restriction is strictly a Strategy Tester control.
+   // Outside the tester, live operation always evaluates both directions.
+   s.directionMode    = MQLInfoInteger(MQL_TESTER) ? InpTestDirectionMode : SMC_TEST_BOTH;
    s.decisionLog      = InpTrendDecisionLog;
    s.decisionFile     = InpTrendDecisionFile;
    s.mitigationMode   = p.mitigationMode;     // same level as the OB detector (Touch / 50% / Full)
