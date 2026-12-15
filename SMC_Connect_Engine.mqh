@@ -464,11 +464,14 @@ bool CSMCConnection::Init(const SConnSettings &s, CSMCDetector *stdDet, CSMCDete
    m_obCap=m_s.trendBars+m_s.trendATRPeriod+5+SMC_CONN_TREND_HISTORY;
    m_higherPS=0;
    m_higherCap=0;
+   if((int)m_s.directionMode<(int)SMC_TEST_BOTH ||
+      (int)m_s.directionMode>(int)SMC_TEST_SELL_ONLY)
+      return false;
    if(m_s.higherTrendFilter)
      {
       m_higherPS=PeriodSeconds(m_s.higherTrendTF);
-      if(m_higherPS<=0)
-         return false;
+      if(m_higherPS<=m_obPS)
+         return false;                 // an enabled confirmation timeframe must be strictly higher
       m_higherCap=m_s.higherTrendBars+m_s.higherTrendATRPeriod+5+SMC_CONN_HTF_HISTORY;
      }
    return true;
