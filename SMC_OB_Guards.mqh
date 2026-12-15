@@ -67,16 +67,19 @@ private:
    ENUM_GUARD_BLOCK  m_lastBlock;
    int               m_refused;
 
-   string GVName(const string key) const
+   uint SymbolHash(void) const
      {
-      return StringFormat("SMC_GUARD_%I64d_%I64d_%s_%s",
-                          AccountInfoInteger(ACCOUNT_LOGIN),m_magic,_Symbol,key);
+      uint hash=2166136261;
+      for(int i=0; i<StringLen(_Symbol); i++)
+         hash=(hash^(uint)StringGetCharacter(_Symbol,i))*16777619;
+      return hash;
      }
 
-   //--- Migrate counters written by the previous magic+symbol-only key scheme.
-   string LegacyGVName(const string key) const
+   //--- Keep the name below the 63-character terminal Global Variable limit.
+   string GVName(const string key) const
      {
-      return StringFormat("SMC_GUARD_%I64d_%s_%s",m_magic,_Symbol,key);
+      return StringFormat("SMCG_%I64d_%I64d_%u_%s",
+                          AccountInfoInteger(ACCOUNT_LOGIN),m_magic,SymbolHash(),key);
      }
 
    void Store(const string key,const double value) const
@@ -88,8 +91,6 @@ private:
      {
       double value=0.0;
       if(GlobalVariableGet(GVName(key),value))
-         return value;
-      if(GlobalVariableGet(LegacyGVName(key),value))
          return value;
       return fallback;
      }
