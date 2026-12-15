@@ -105,6 +105,17 @@ struct SConnSettings
    int                trendBars;        // displacement measured over this many OB-timeframe candles
    double             trendATRMult;     // displacement must reach this many ATR to count as a trend
    int                trendATRPeriod;   // ATR period for the trend measure
+   bool               chopFilter;
+   double             minTrendEfficiency;
+   bool               higherTrendFilter;
+   ENUM_TIMEFRAMES    higherTrendTF;
+   int                higherTrendBars;
+   double             higherTrendATRMult;
+   int                higherTrendATRPeriod;
+   bool               structureFilter;
+   ENUM_SMC_TEST_DIRECTION directionMode;
+   bool               decisionLog;
+   string             decisionFile;
    int                mitigationMode;   // ENUM_SMC_MITIGATION_MODE used for the M1 mitigation check
    int                maxRetests;       // safety cap on sequences per Order Block
    SCISDSettings      cisd;             // template for every per-sequence CISD engine
@@ -149,6 +160,9 @@ struct SConnSeq
    double            trendScore;    // score that passed the gate, 0 when the filter is off
    double            cisdLevel;     // confirmation level of the accepted CISD
    datetime          cisdSweepTime; // sweep carried by that CISD, 0 when none
+   double            trendEfficiency;
+   double            higherTrendScore;
+   int               structureDir;
    long              id;
    long              setupId;
    int               setupIdx;          // index into the setup array (stable: setups are never removed)
@@ -210,12 +224,19 @@ struct SConnEvent
    double            trendScore;    // signed displacement in ATR that passed the gate (0 when off)
    double            cisdLevel;     // level the confirmation closed through
    datetime          sweepTime;     // liquidity sweep that preceded it, 0 when none
+   double            trendEfficiency;
+   double            higherTrendScore;
+   int               structureDir;
    bool              historical;
   };
 
 struct SConnStats
   {
-   int               trendFiltered;    // CISDs rejected because they disagreed with the OB-timeframe trend
+   int               trendFiltered;    // all candidates rejected by trend / direction controls
+   int               higherTrendFiltered;
+   int               choppyFiltered;
+   int               structureFiltered;
+   int               directionFiltered;
    int               registered;
    int               retests;                 // valid retests seen
    int               retestsIgnored;          // retests that started no sequence (Single mode / cap)
@@ -286,6 +307,19 @@ datetime SMC_ConnAlignUp(const datetime t, const int ps)
 
 //+------------------------------------------------------------------+
 #define SMC_CONN_TREND_HISTORY 4000   // extra closed OB candles kept for historical trend queries
+#define SMC_CONN_HTF_HISTORY 4000
+enum ENUM_SMC_TREND_REJECT
+  {
+   SMC_TREND_PASS = 0,
+   SMC_TREND_REJ_DIRECTION_MODE,
+   SMC_TREND_REJ_INSUFFICIENT_OB_HISTORY,
+   SMC_TREND_REJ_OB_DIRECTION,
+   SMC_TREND_REJ_CHOPPY,
+   SMC_TREND_REJ_INSUFFICIENT_HTF_HISTORY,
+   SMC_TREND_REJ_HTF_DIRECTION,
+   SMC_TREND_REJ_STRUCTURE_UNKNOWN,
+   SMC_TREND_REJ_STRUCTURE_CONFLICT
+  };
 
 class CSMCConnection
   {
@@ -301,6 +335,10 @@ private:
    int               m_bufCap;
    MqlRates          m_obBuf[];         // OB-timeframe candles, chronological, for the trend filter
    int               m_obCap;
+   MqlRates          m_higherBuf[];     // separate higher-timeframe candles, chronological
+   int               m_higherCap;
+   int               m_higherPS;
+   datetime          m_lastHigherTime;
    MqlRates          m_win[];           // scratch: newest-first window shared by every sequence of one candle
    int               m_winBars;         // bars currently held in m_win (0 = not built for this candle)
    int               m_obIdx[];         // cached detector index per setup (validated by id before use)
@@ -333,6 +371,11 @@ private:
    void              Evaluate(const int q, const datetime closeTime);
    void              AddHit(const int q, const SCISD &c);
    void              UpdateHits(const int q);
+   bool              MeasureTrend(const MqlRates &bars[],const int periodSeconds,const int lookback,
+                                  const int atrPeriod,const datetime when,double &score,double &efficiency) const;
+   void              LogTrendDecision(const int q,const SCISD &c,const bool accepted,const int rejectCode,
+                                      const double score,const double efficiency,const double higherScore,
+                                      const int structureDir) const;
 
 public:
                      CSMCConnection(void);
@@ -344,7 +387,10 @@ public:
    //--- OB-timeframe candles for the trend filter (fed by the EA, history scan and live)
    void              ProcessOBBar(const MqlRates &bar);
    int               ProcessOBWindow(const MqlRates &r[], const int size);
-   bool              TrendOK(const int dir, const datetime when, double &score) const;
+   void              ProcessHigherTrendBar(const MqlRates &bar);
+   int               ProcessHigherTrendWindow(const MqlRates &r[], const int size);
+   bool              TrendOK(const int dir,const datetime when,double &score,double &efficiency,
+                              double &higherScore,int &structureDir,int &rejectCode) const;
    bool              ProcessM1Bar(const MqlRates &bar);
    bool              ProcessCISDBar(const MqlRates &bar);
    int               ProcessM1Window(const MqlRates &r[], const int size, const datetime horizon);
@@ -353,6 +399,7 @@ public:
    void              SetHistoricalMode(const bool on) { m_hist = on; }
    datetime          LastM1Time(void) const { return m_lastM1; }
    datetime          LastCISDTime(void) const { return m_lastCISD; }
+   datetime          LastHigherTrendTime(void) const { return m_lastHigherTime; }
    int               CISDLookback(void) const { return m_cisdLookback; }
    void              GetSettings(SConnSettings &out) const { out = m_s; }
 
@@ -375,7 +422,8 @@ public:
   };
 
 //+------------------------------------------------------------------+
-CSMCConnection::CSMCConnection(void) : m_std(NULL), m_z(NULL), m_bufCap(0), m_obCap(0), m_winBars(0), m_lastM1(0), m_lastCISD(0),
+CSMCConnection::CSMCConnection(void) : m_std(NULL), m_z(NULL), m_bufCap(0), m_obCap(0), m_higherCap(0),
+                                       m_higherPS(0), m_lastHigherTime(0), m_winBars(0), m_lastM1(0), m_lastCISD(0),
                                        m_obPS(0), m_cisdPS(0), m_cisdLookback(0), m_nextSetupId(1),
                                        m_nextSeqId(1), m_hist(false)
   {
@@ -408,9 +456,21 @@ bool CSMCConnection::Init(const SConnSettings &s, CSMCDetector *stdDet, CSMCDete
       m_s.trendBars = 20;
    if(m_s.trendATRPeriod < 1)
       m_s.trendATRPeriod = 14;
-   //--- the window needed for a decision, plus history so a bulk feed (batch replay,
-   //--- self-test) can still answer questions about earlier timestamps
-   m_obCap = m_s.trendBars + m_s.trendATRPeriod + 5 + SMC_CONN_TREND_HISTORY;
+   if(m_s.higherTrendBars < 1)
+      m_s.higherTrendBars = 12;
+   if(m_s.higherTrendATRPeriod < 1)
+      m_s.higherTrendATRPeriod = 14;
+   m_s.minTrendEfficiency=MathMax(0.0,MathMin(1.0,m_s.minTrendEfficiency));
+   m_obCap=m_s.trendBars+m_s.trendATRPeriod+5+SMC_CONN_TREND_HISTORY;
+   m_higherPS=0;
+   m_higherCap=0;
+   if(m_s.higherTrendFilter)
+     {
+      m_higherPS=PeriodSeconds(m_s.higherTrendTF);
+      if(m_higherPS<=0)
+         return false;
+      m_higherCap=m_s.higherTrendBars+m_s.higherTrendATRPeriod+5+SMC_CONN_HTF_HISTORY;
+     }
    return true;
   }
 
@@ -426,6 +486,8 @@ void CSMCConnection::Reset(void)
    ArrayResize(m_events, 0, 64);
    ArrayResize(m_obIdx, 0, 64);
    ArrayResize(m_obBuf, 0, 64);
+   ArrayResize(m_higherBuf, 0, 64);
+   m_lastHigherTime=0;
    m_winBars = 0;
    ZeroMemory(m_st);
    m_lastObId[0] = m_lastObId[1] = 0;
@@ -460,6 +522,9 @@ void CSMCConnection::EventSeq(const ENUM_CONN_EVENT type, const int q, const dat
    m_events[n].trendScore = m_seq[q].trendScore;
    m_events[n].cisdLevel  = m_seq[q].cisdLevel;
    m_events[n].sweepTime  = m_seq[q].cisdSweepTime;
+   m_events[n].trendEfficiency=m_seq[q].trendEfficiency;
+   m_events[n].higherTrendScore=m_seq[q].higherTrendScore;
+   m_events[n].structureDir=m_seq[q].structureDir;
    m_events[n].historical = m_hist;
   }
 
@@ -650,47 +715,206 @@ int CSMCConnection::ProcessOBWindow(const MqlRates &r[], const int size)
    return n;
   }
 
+void CSMCConnection::ProcessHigherTrendBar(const MqlRates &bar)
+  {
+   if(!m_s.higherTrendFilter)
+      return;
+   int n=ArraySize(m_higherBuf);
+   if(n>0 && bar.time<=m_higherBuf[n-1].time)
+      return;
+   if(m_higherCap>0 && n>=m_higherCap)
+     {
+      for(int k=1;k<n;k++)
+         m_higherBuf[k-1]=m_higherBuf[k];
+      n--;
+     }
+   ArrayResize(m_higherBuf,n+1,64);
+   m_higherBuf[n]=bar;
+   m_lastHigherTime=bar.time;
+  }
+
+int CSMCConnection::ProcessHigherTrendWindow(const MqlRates &r[],const int size)
+  {
+   int n=0;
+   for(int i=size-1;i>=0;i--)
+     {
+      int before=ArraySize(m_higherBuf);
+      ProcessHigherTrendBar(r[i]);
+      if(ArraySize(m_higherBuf)!=before || (before>0 && m_higherBuf[before-1].time==r[i].time))
+         n++;
+     }
+   return n;
+  }
+
 //+------------------------------------------------------------------+
 //| Trend filter: displacement over trendBars OB candles, measured in |
 //| ATR, using only candles that had closed at 'when'.                |
 //|   score = (close - close[trendBars ago]) / ATR                    |
 //| A signal passes when |score| >= trendATRMult and the sign matches. |
 //+------------------------------------------------------------------+
-bool CSMCConnection::TrendOK(const int dir, const datetime when, double &score) const
+//--- Calculate a causal directional score and path-efficiency ratio from closed bars.
+//--- Arrays are chronological; the last usable candle must have closed by 'when'.
+bool CSMCConnection::MeasureTrend(const MqlRates &bars[],const int periodSeconds,const int lookback,
+                                  const int atrPeriod,const datetime when,double &score,double &efficiency) const
   {
-   score = 0.0;
-   if(!m_s.trendFilter)
-      return true;
-   int n = ArraySize(m_obBuf);
-   //--- newest candle that had already closed at 'when'
-   int last = -1;
-   for(int k = n - 1; k >= 0; k--)
-      if((datetime)(m_obBuf[k].time + m_obPS) <= when)
+   score=0.0;
+   efficiency=0.0;
+   int n=ArraySize(bars);
+   if(periodSeconds<=0 || lookback<1 || atrPeriod<1 || n<2)
+      return false;
+   int last=-1;
+   for(int k=n-1;k>=0;k--)
+      if((datetime)(bars[k].time+periodSeconds)<=when)
         {
-         last = k;
+         last=k;
          break;
         }
-   if(last < m_s.trendBars || last < m_s.trendATRPeriod)
-      return false;                              // not enough closed history: no trend evidence
+   if(last<lookback || last<atrPeriod || last<1)
+      return false;
 
-   double tr = 0.0;
-   int cnt = 0;
-   for(int k = last; k > 0 && cnt < m_s.trendATRPeriod; k--, cnt++)
+   double tr=0.0;
+   int firstATR=last-atrPeriod+1;
+   for(int k=firstATR;k<=last;k++)
      {
-      double h = m_obBuf[k].high, l = m_obBuf[k].low, pc = m_obBuf[k - 1].close;
-      tr += MathMax(h - l, MathMax(MathAbs(h - pc), MathAbs(l - pc)));
+      if(k<=0)
+         return false;
+      double h=bars[k].high,l=bars[k].low,pc=bars[k-1].close;
+      tr+=MathMax(h-l,MathMax(MathAbs(h-pc),MathAbs(l-pc)));
      }
-   if(cnt < 1)
+   double atr=tr/atrPeriod;
+   if(atr<=0.0)
       return false;
-   double atr = tr / cnt;
-   if(atr <= 0.0)
-      return false;
-   score = (m_obBuf[last].close - m_obBuf[last - m_s.trendBars].close) / atr;
-   if(MathAbs(score) < m_s.trendATRMult)
-      return false;                              // ranging
-   return (dir == SMC_DIR_BULL) ? (score > 0.0) : (score < 0.0);
+
+   double net=bars[last].close-bars[last-lookback].close;
+   score=net/atr;
+   double path=0.0;
+   for(int k=last-lookback+1;k<=last;k++)
+      path+=MathAbs(bars[k].close-bars[k-1].close);
+   efficiency=(path>0.0) ? MathMin(1.0,MathAbs(net)/path) : 0.0;
+   return true;
   }
 
+//+------------------------------------------------------------------+
+bool CSMCConnection::TrendOK(const int dir,const datetime when,double &score,double &efficiency,
+                             double &higherScore,int &structureDir,int &rejectCode) const
+  {
+   score=0.0;
+   efficiency=0.0;
+   higherScore=0.0;
+   structureDir=0;
+   rejectCode=SMC_TREND_PASS;
+
+   if(m_s.directionMode==SMC_TEST_BUY_ONLY && dir!=SMC_DIR_BULL)
+     {
+      rejectCode=SMC_TREND_REJ_DIRECTION_MODE;
+      return false;
+     }
+   if(m_s.directionMode==SMC_TEST_SELL_ONLY && dir!=SMC_DIR_BEAR)
+     {
+      rejectCode=SMC_TREND_REJ_DIRECTION_MODE;
+      return false;
+     }
+
+   if(m_s.trendFilter || m_s.chopFilter)
+     {
+      if(!MeasureTrend(m_obBuf,m_obPS,m_s.trendBars,m_s.trendATRPeriod,when,score,efficiency))
+        {
+         rejectCode=SMC_TREND_REJ_INSUFFICIENT_OB_HISTORY;
+         return false;
+        }
+      if(m_s.trendFilter &&
+         (MathAbs(score)<m_s.trendATRMult || (dir==SMC_DIR_BULL ? score<=0.0 : score>=0.0)))
+        {
+         rejectCode=SMC_TREND_REJ_OB_DIRECTION;
+         return false;
+        }
+      if(m_s.chopFilter && efficiency<m_s.minTrendEfficiency)
+        {
+         rejectCode=SMC_TREND_REJ_CHOPPY;
+         return false;
+        }
+     }
+
+   if(m_s.higherTrendFilter)
+     {
+      double htfEfficiency=0.0;
+      if(!MeasureTrend(m_higherBuf,m_higherPS,m_s.higherTrendBars,m_s.higherTrendATRPeriod,
+                       when,higherScore,htfEfficiency))
+        {
+         rejectCode=SMC_TREND_REJ_INSUFFICIENT_HTF_HISTORY;
+         return false;
+        }
+      if(MathAbs(higherScore)<m_s.higherTrendATRMult ||
+         (dir==SMC_DIR_BULL ? higherScore<=0.0 : higherScore>=0.0))
+        {
+         rejectCode=SMC_TREND_REJ_HTF_DIRECTION;
+         return false;
+        }
+     }
+
+   if(m_s.structureFilter)
+     {
+      structureDir=(m_std==NULL) ? 0 : m_std.StructureTrendAt(when);
+      if(structureDir==0)
+        {
+         rejectCode=SMC_TREND_REJ_STRUCTURE_UNKNOWN;
+         return false;
+        }
+      if(structureDir!=dir)
+        {
+         rejectCode=SMC_TREND_REJ_STRUCTURE_CONFLICT;
+         return false;
+        }
+     }
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+void CSMCConnection::LogTrendDecision(const int q,const SCISD &c,const bool accepted,const int rejectCode,
+                                      const double score,const double efficiency,const double higherScore,
+                                      const int structureDir) const
+  {
+   if(!m_s.decisionLog || m_s.decisionFile=="")
+      return;
+   int h=FileOpen(m_s.decisionFile,FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON,',');
+   if(h==INVALID_HANDLE)
+     {
+      if(Logs(SMC_LOG_VERBOSE))
+         PrintFormat("[SMC-CONN] cannot open directional decision log %s (error %d)",m_s.decisionFile,GetLastError());
+      return;
+     }
+   if(FileSize(h)==0)
+      FileWrite(h,"time","symbol","ob_id","cisd_id","direction","decision","reason",
+                "ob_trend_score","trend_efficiency","higher_tf","higher_trend_score",
+                "structure_direction","direction_mode","ob_trend_filter","chop_filter",
+                "higher_tf_filter","structure_filter");
+   string reason="accepted";
+   switch(rejectCode)
+     {
+      case SMC_TREND_REJ_DIRECTION_MODE: reason="direction test mode excluded this side"; break;
+      case SMC_TREND_REJ_INSUFFICIENT_OB_HISTORY: reason="insufficient closed OB-timeframe history"; break;
+      case SMC_TREND_REJ_OB_DIRECTION: reason="OB-timeframe trend below ATR threshold or opposite direction"; break;
+      case SMC_TREND_REJ_CHOPPY: reason="market efficiency below choppiness threshold"; break;
+      case SMC_TREND_REJ_INSUFFICIENT_HTF_HISTORY: reason="insufficient closed higher-timeframe history"; break;
+      case SMC_TREND_REJ_HTF_DIRECTION: reason="higher-timeframe trend below threshold or opposite direction"; break;
+      case SMC_TREND_REJ_STRUCTURE_UNKNOWN: reason="no confirmed market-structure direction available"; break;
+      case SMC_TREND_REJ_STRUCTURE_CONFLICT: reason="market structure conflicts with candidate direction"; break;
+     }
+   FileSeek(h,0,SEEK_END);
+   FileWrite(h,TimeToString(c.confirmTime,TIME_DATE|TIME_SECONDS),_Symbol,m_seq[q].obId,c.id,
+             m_seq[q].dir==SMC_DIR_BULL ? "BUY" : "SELL",accepted ? "TREND_ACCEPT" : "TREND_REJECT",reason,
+             DoubleToString(score,3),DoubleToString(efficiency,3),
+             m_s.higherTrendFilter ? EnumToString(m_s.higherTrendTF) : "OFF",
+             DoubleToString(higherScore,3),
+             structureDir==SMC_DIR_BULL ? "BULL" : (structureDir==SMC_DIR_BEAR ? "BEAR" : "UNKNOWN"),
+             IntegerToString((int)m_s.directionMode),
+             m_s.trendFilter ? "ON" : "OFF",m_s.chopFilter ? "ON" : "OFF",
+             m_s.higherTrendFilter ? "ON" : "OFF",m_s.structureFilter ? "ON" : "OFF");
+   FileFlush(h);
+   FileClose(h);
+  }
+
+//+------------------------------------------------------------------+
 //+------------------------------------------------------------------+
 void CSMCConnection::FreeEngine(const int q)
   {
@@ -1077,22 +1301,33 @@ void CSMCConnection::Evaluate(const int q, const datetime closeTime)
         {
          if(!e.Get(j, c) || c.dir != m_seq[q].dir || !SMC_CISDConfirmedState(c.state) || c.id <= m_seq[q].lastSeenCisdId)
             continue;
-         m_seq[q].lastSeenCisdId = c.id;
-         double tscore = 0.0;
-         if(!TrendOK(m_seq[q].dir, c.confirmTime, tscore))
+         m_seq[q].lastSeenCisdId=c.id;
+         double tscore=0.0,efficiency=0.0,higherScore=0.0;
+         int structureDir=0,rejectCode=SMC_TREND_PASS;
+         bool trendAccepted=TrendOK(m_seq[q].dir,c.confirmTime,tscore,efficiency,higherScore,structureDir,rejectCode);
+         LogTrendDecision(q,c,trendAccepted,rejectCode,tscore,efficiency,higherScore,structureDir);
+         if(!trendAccepted)
            {
-            m_st.trendFiltered++;                 // valid CISD, rejected by the trend filter
+            m_st.trendFiltered++;
+            if(rejectCode==SMC_TREND_REJ_DIRECTION_MODE) m_st.directionFiltered++;
+            else if(rejectCode==SMC_TREND_REJ_HTF_DIRECTION ||
+                    rejectCode==SMC_TREND_REJ_INSUFFICIENT_HTF_HISTORY) m_st.higherTrendFiltered++;
+            else if(rejectCode==SMC_TREND_REJ_CHOPPY) m_st.choppyFiltered++;
+            else if(rejectCode==SMC_TREND_REJ_STRUCTURE_UNKNOWN ||
+                    rejectCode==SMC_TREND_REJ_STRUCTURE_CONFLICT) m_st.structureFiltered++;
             if(Logs(SMC_LOG_VERBOSE))
-               Log(SMC_LOG_VERBOSE, StringFormat("%s %s #%I64d + CISD #%I64d rejected by the trend filter "
-                                                 "(score %.2f, needs %s%.2f)", SMC_DirText(m_seq[q].dir),
-                                                 SMC_ConnKindText(m_seq[q].kind), m_seq[q].obId, c.id, tscore,
-                                                 m_seq[q].dir == SMC_DIR_BULL ? "+" : "-", m_s.trendATRMult));
+               Log(SMC_LOG_VERBOSE,StringFormat("%s %s OB #%I64d + CISD #%I64d rejected by directional filters (code %d, OB score %.2f, ER %.2f, HTF %.2f, structure %d)",
+                                                SMC_DirText(m_seq[q].dir),SMC_ConnKindText(m_seq[q].kind),
+                                                m_seq[q].obId,c.id,rejectCode,tscore,efficiency,higherScore,structureDir));
             continue;
            }
-         m_seq[q].trendScore = tscore;        // kept for the trade layer's confidence score
-         m_seq[q].cisdLevel  = c.level;
-         m_seq[q].cisdSweepTime = c.hasSweep ? c.sweepTime : 0;
-         AddHit(q, c);
+         m_seq[q].trendScore=tscore;
+         m_seq[q].trendEfficiency=efficiency;
+         m_seq[q].higherTrendScore=higherScore;
+         m_seq[q].structureDir=structureDir;
+         m_seq[q].cisdLevel=c.level;
+         m_seq[q].cisdSweepTime=c.hasSweep ? c.sweepTime : 0;
+         AddHit(q,c);
          if(!m_s.multiCISD)
             break;
         }
@@ -1304,8 +1539,15 @@ string CSMCConnection::StatsText(void) const
                        m_st.invalidatedBeforeRetest, m_st.invalidatedMonitoring, m_st.expired,
                        ActiveCount(), m_st.maxConcurrent) +
           (m_s.stopOnMitigation ? " | mitigation stops CISD=ON" : "") +
-          (m_s.trendFilter ? StringFormat(" | trend filter=ON (%d bars, %.2f ATR), rejected %d",
-                                          m_s.trendBars, m_s.trendATRMult, m_st.trendFiltered) : "");
+          (m_s.trendFilter ? StringFormat(" | OB trend=ON (%d bars, ATR %d, %.2f ATR)",
+                                          m_s.trendBars,m_s.trendATRPeriod,m_s.trendATRMult) : " | OB trend=OFF") +
+          (m_s.chopFilter ? StringFormat(" | choppy filter=ON (ER >= %.2f, rejected %d)",m_s.minTrendEfficiency,m_st.choppyFiltered) : "") +
+          (m_s.higherTrendFilter ? StringFormat(" | higher TF=%s (%d bars, %.2f ATR, rejected %d)",
+                                                 SMC_TFText(m_s.higherTrendTF),m_s.higherTrendBars,
+                                                 m_s.higherTrendATRMult,m_st.higherTrendFiltered) : "") +
+          (m_s.structureFilter ? StringFormat(" | structure alignment=ON (rejected %d)",m_st.structureFiltered) : "") +
+          StringFormat(" | direction mode=%d (rejected %d)",(int)m_s.directionMode,m_st.directionFiltered) +
+          StringFormat(" | all trend rejects=%d",m_st.trendFiltered);
   }
 
 #endif // SMC_CONNECT_ENGINE_MQH
