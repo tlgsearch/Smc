@@ -62,7 +62,7 @@ input bool                       InpEnableBull         = true;                  
 input bool                       InpEnableBear         = true;                  // Detect bearish OBs
 input int                        InpExtendBars         = 20;                    // OB extension (bars right of last bar)
 input int                        InpMaxActivePerDir    = 10;                    // Max active OBs per direction
-input int                        InpMaxAgeBars         = 60;                    // Maximum OB life and entry age in OB-timeframe bars (0 = unlimited)
+input int                        InpMaxAgeBars         = 0;                     // Expire OB after N monitored bars (0 = never)
 input ENUM_SMC_OVERLAP_MODE      InpOverlapMode        = SMC_OVERLAP_SKIP_NEW;  // Overlapping zones
 input double                     InpOverlapPct         = 50.0;                  // Overlap threshold (% of smaller zone)
 
@@ -138,6 +138,7 @@ input double                     InpQualityMinRelStrength = 1.5;                
 input double                     InpQualityMinBodyPct   = 55.0;                  // Minimum strongest displacement candle body % (0 = off)
 input double                     InpQualityMinImpulseATR = 2.5;                  // Minimum net displacement in ATR (0 = off)
 input double                     InpQualityMaxZoneATR   = 1.5;                   // Maximum OB height in ATR (0 = off)
+input int                        InpQualityMaxOBAgeBars = 60;                    // Maximum OB age allowed for entries in OB-timeframe bars (0 = unlimited)
 input int                        InpQualityMaxRetests   = 2;                     // Maximum OB retest number eligible for entry (0 = unlimited)
 input double                     InpQualityMinCISDBeyondATR = 0.05;               // Minimum directional CISD close-through in OB ATR (0 = off)
 input bool                       InpQualityRequireFVG   = false;                 // Require a valid FVG in the displacement leg
@@ -455,7 +456,7 @@ void BuildQualitySettings(SSMCQualitySettings &s)
    s.minBodyPct          = InpQualityMinBodyPct;
    s.minImpulseATR       = InpQualityMinImpulseATR;
    s.maxZoneATR          = InpQualityMaxZoneATR;
-   s.maxOBAgeBars        = InpMaxAgeBars;
+   s.maxOBAgeBars        = InpQualityMaxOBAgeBars;
    s.maxRetests          = InpQualityMaxRetests;
    s.minCISDBeyondATR    = InpQualityMinCISDBeyondATR;
    s.requireFVG          = InpQualityRequireFVG;
@@ -468,7 +469,7 @@ void BuildQualitySettings(SSMCQualitySettings &s)
 string EntryQualityStatusText(void)
   {
    return StringFormat("Entry quality: score >= %.0f | OB age <= %d | retests <= %s | FVG %s | sweep %s",
-                       InpMinConfidenceScore,InpMaxAgeBars,
+                       InpMinConfidenceScore,InpQualityMaxOBAgeBars,
                        InpQualityMaxRetests>0 ? IntegerToString(InpQualityMaxRetests) : "any",
                        InpQualityRequireFVG ? "required" : "optional",
                        InpQualityRequireSweep ? "required" : "optional");
@@ -543,6 +544,7 @@ bool ValidateInputs(void)
    if(InpExtendBars < 0)                                  err += "OB extension must be >= 0. ";
    if(InpMaxActivePerDir < 1 || InpMaxActivePerDir > 200) err += "Max active OBs must be 1..200. ";
    if(InpMaxAgeBars < 0)                                  err += "OB age must be >= 0. ";
+   if(InpQualityMaxOBAgeBars < 0)                         err += "Entry OB age must be >= 0. ";
    if(InpMinConfidenceScore < 0.0 || InpMinConfidenceScore > 100.0) err += "Minimum confidence must be 0..100. ";
    if(InpQualityMinRelStrength < 0.0 || InpQualityMinBodyPct < 0.0 || InpQualityMinBodyPct > 100.0 ||
       InpQualityMinImpulseATR < 0.0 || InpQualityMaxZoneATR < 0.0) err += "Entry-quality OB/displacement thresholds are invalid. ";
@@ -2008,6 +2010,7 @@ string BuildInputSnapshot(void)
    s += "input.QualityMinBodyPct=" + DoubleToString(InpQualityMinBodyPct, 1) + "\r\n";
    s += "input.QualityMinImpulseATR=" + DoubleToString(InpQualityMinImpulseATR, 2) + "\r\n";
    s += "input.QualityMaxZoneATR=" + DoubleToString(InpQualityMaxZoneATR, 2) + "\r\n";
+   s += "input.QualityMaxOBAgeBars=" + IntegerToString(InpQualityMaxOBAgeBars) + "\r\n";
    s += "input.QualityMaxRetests=" + IntegerToString(InpQualityMaxRetests) + "\r\n";
    s += "input.QualityMinCISDBeyondATR=" + DoubleToString(InpQualityMinCISDBeyondATR, 3) + "\r\n";
    s += "input.QualityRequireFVG=" + IntegerToString(InpQualityRequireFVG ? 1 : 0) + "\r\n";
