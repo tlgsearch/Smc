@@ -595,7 +595,15 @@ int CSMCPanel::LayoutBody(void)
    cy += SMC_PNL_ROW + 4;
    Btn("cfg_save", x + pad, cy, half, SMC_PNL_ROW, "Save Config", SMC_PNL_OFF, SMC_PNL_TEXT);
    Btn("cfg_load", col2, cy, half, SMC_PNL_ROW, "Load Config", SMC_PNL_OFF, SMC_PNL_TEXT);
+   cy += SMC_PNL_ROW + 8;
+
+   Section("sec_riskreset", cy, "MANUAL RISK PROTECTION RESET");
+   cy += 16;
+   Btn("risk_reset_day", x + pad, cy, half, SMC_PNL_ROW, "Reset Daily Lock", SMC_PNL_OFF, SMC_PNL_TEXT);
+   Btn("risk_reset_week", col2, cy, half, SMC_PNL_ROW, "Reset Weekly Lock", SMC_PNL_OFF, SMC_PNL_TEXT);
    cy += SMC_PNL_ROW + 2;
+   Text("risk_reset_note", x + pad, cy, "Confirmed reset rebases selected limit to current equity.", SMC_PNL_MUTED, 7);
+   cy += 16;
 
    return cy;
   }
