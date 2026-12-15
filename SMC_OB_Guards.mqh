@@ -340,8 +340,8 @@ public:
             PrintFormat("[SMC-GUARD] %d consecutive losses reached; no new trades until the next server day",
                         m_consec);
         }
-      else if(profit>0.0)
-         m_consec=0;
+      else
+         m_consec=0; // a profitable or breakeven close ends the losing sequence
       Persist();
      }
 
