@@ -735,6 +735,32 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
      }
    if(id != CHARTEVENT_OBJECT_CLICK || StringFind(sparam, SMC_PANEL_PREFIX) != 0)
       return;
+
+   // Daily and weekly locks have independent, explicit, confirmed reset actions.
+   // The high-water equity halt is deliberately excluded from this control.
+   if(sparam == SMC_PANEL_PREFIX + "risk_reset_day" ||
+      sparam == SMC_PANEL_PREFIX + "risk_reset_week")
+     {
+      bool daily=(sparam == SMC_PANEL_PREFIX + "risk_reset_day");
+      string period=daily ? "DAILY" : "WEEKLY";
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      int answer=MessageBox(StringFormat("Confirm MANUAL %s LOSS-LOCK RESET?\\n\\nThe selected baseline will be reset to current equity: %.2f.\\nThe configured loss percentage remains unchanged.\\nThe 12%% high-water stop is NOT reset.",period,equity),
+                            "SMC Risk Protection Confirmation",MB_YESNO|MB_ICONWARNING);
+      if(answer==IDYES)
+        {
+         bool ok=daily ? g_guard.ResetDailyLossLock() : g_guard.ResetWeeklyLossLock();
+         g_panel.SetStatus(ok ? StringFormat("%s lock manually reset at equity %.2f",period,equity) :
+                                StringFormat("%s reset refused; protection/high-water halt may be active",period));
+         UpdatePanelStatus();
+         ChartRedraw();
+        }
+      else
+        {
+         g_panel.SetStatus(StringFormat("%s reset cancelled",period));
+         ChartRedraw();
+        }
+      return;
+     }
    ApplyPanelAction(g_panel.OnClick(sparam));
   }
 
