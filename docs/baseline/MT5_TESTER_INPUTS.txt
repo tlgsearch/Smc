@@ -1,0 +1,138 @@
+PrimeSecure SMC — MT5 Strategy Tester input snapshot
+Source: ReportTester-117181979.html (original HTML report archived beside this file).
+Captured from the report; this is a readable record, not a native MetaTrader .set preset.
+
+Expert: SMC_OrderBlock_EA
+Terminal/server label: MetaQuotes-Demo (Build 6411)
+Company: MetaQuotes Ltd.
+Symbol: EURUSD
+Chart/tester period: H1
+Test interval: 2026.01.01 - 2026.12.14
+Deposit: 10000.00 USD
+Leverage: 1:100
+Final balance: 9986.31 USD
+Tester spread: NOT RECORDED IN THE AVAILABLE HTML REPORT
+Tick/model mode: NOT RECORDED IN THE AVAILABLE HTML REPORT
+
+All 118 input values exactly as displayed in the report:
+
+InpSwingLength=4
+InpSwingMinATR=0.5
+InpBOSMode=0
+InpBOSBufferATR=0.1
+InpATRPeriod=14
+InpDispATRMult=2.5
+InpDispCandleATRMult=0.8
+InpDispMinBodyPct=55.0
+InpDispMinRelStrength=1.5
+InpMaxOBToBOSBars=8
+InpRejectLegViolation=false
+InpTimeframePair=1
+InpEnableBull=true
+InpEnableBear=true
+InpExtendBars=20
+InpMaxActivePerDir=10
+InpMaxAgeBars=0
+InpOverlapMode=1
+InpOverlapPct=50.0
+InpFVGMode=1
+InpFVGMinATR=0.05
+InpRetestEnabled=true
+InpMitigationMode=2
+InpInvalidationMode=1
+InpEnableCISD=true
+InpCISDSweep=false
+InpCISDConfirm=true
+InpCISDRetrace=false
+InpCISDSwingLength=3
+InpCISDSwingMinATR=0.3
+InpCISDSwingMaxAge=150
+InpCISDSweepMode=0
+InpCISDSweepValidity=10
+InpCISDLevelMode=0
+InpCISDMaxSeries=12
+InpCISDMaxConfirmBars=20
+InpCISDMaxRetraceBars=50
+InpCISDScanDepth=1500
+InpCISDShowSD=true
+InpCISDSDLevels=1.0,1.5,2.0,2.5
+InpCISDShowReversal=false
+InpCISDMaxDrawn=30
+InpCISDExtendBars=10
+InpCISDBullColor=3329330
+InpCISDBearColor=3937500
+InpCISDSeriesColor=9234160
+InpCISDSweepColor=65535
+InpCISDSDColor=14524637
+InpCISDRetraceColor=5913640
+InpConnEnable=true
+InpConnCISDMode=0
+InpConnMaxCISDBars=100
+InpConnWarmupBars=200
+InpConnRetestMode=0
+InpConnMaxRetests=10
+InpConnMitigationStops=true
+InpConnColor=11823615
+InpTrendFilter=true
+InpTrendBars=20
+InpTrendATRMult=2.5
+InpEnableTrading=true
+InpLots=0.01
+InpRiskPercentMode=false
+InpRiskPercent=0.5
+InpOppositeBlockExit=false
+InpTargetRR=1.0
+InpRideTrend=false
+InpEntryAlert=true
+InpConfidenceLog=true
+InpConfidenceFile=SMC_Confidence.csv
+InpResultFile=SMC_Results.csv
+InpBreakEven=false
+InpBreakEvenPoints=4000
+InpCapitalGuards=false
+InpGuardDailyLoss=2.0
+InpGuardWeeklyLoss=4.0
+InpGuardMaxConsec=5
+InpGuardEquityStop=12.0
+InpGuardSpreadPctOfR=3.0
+InpGuardVolSpike=0.0
+InpGuardVolAvgBars=200
+InpMagic=20260928
+InpSlippage=20
+InpConfigProfile=default
+InpConfigCommon=false
+InpScanDepth=3000
+InpApplyTheme=true
+InpShowControlPanel=true
+InpStartCollapsed=false
+InpPanelX=10
+InpPanelY=30
+InpPanelScale=0
+InpPanelMaxHeight=0
+InpShowInactive=false
+InpShowBOS=false
+InpShowSwings=false
+InpShowFVG=false
+InpShowRetest=false
+InpShowRetestStart=true
+InpShowLabels=true
+InpFillZones=false
+InpMaxBOSDrawn=100
+InpLabelFontSize=8
+InpBullColor=6319630
+InpBearColor=4727418
+InpMitigatedColor=2381936
+InpInactiveColor=4469806
+InpBullFVGColor=12571693
+InpBearFVGColor=8745467
+InpBOSBullColor=16288897
+InpBOSBearColor=2408443
+InpRetestColor=1428730
+InpSwingColor=12100500
+InpDeleteOnExit=true
+InpLogLevel=1
+InpAlerts=false
+InpRunSelfTest=false
+InpSelfTestBars=2000
+
+Note: Input values with numeric enum values (for example InpBOSMode=0) are kept exactly as reported. This snapshot intentionally does not guess enum labels or settings omitted from the report.
