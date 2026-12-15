@@ -136,8 +136,8 @@ input bool                       InpBreakEven          = false;                 
 input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
 input group "=== Capital Protection ==="
 input bool                       InpCapitalGuards      = true;                  // Master protection switch (ON by default)
-input double                     InpGuardDailyLoss     = 2.0;                   // Stop new trades after day-start equity drawdown reaches this % (0 = off)
-input double                     InpGuardWeeklyLoss    = 4.0;                   // Stop new trades after week-start equity drawdown reaches this % (0 = off)
+input double                     InpGuardDailyLoss     = 2.0;                   // Stop new trades after equity falls this % below the saved active-day baseline (0 = off)
+input double                     InpGuardWeeklyLoss    = 4.0;                   // Stop new trades after equity falls this % below the saved active-week baseline (0 = off)
 input int                        InpGuardMaxConsec     = 5;                     // Pause new trades until next server day after this many consecutive losses (0 = off)
 input double                     InpGuardEquityStop    = 12.0;                  // Close this EA position and halt below this % from equity peak (0 = off)
 input double                     InpGuardSpreadPctOfR  = 3.0;                   // Refuse when live spread exceeds this % of entry-to-stop distance (0 = off)
