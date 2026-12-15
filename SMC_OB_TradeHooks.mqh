@@ -31,6 +31,28 @@ private:
    double            m_riskPercent;
    bool              m_beEnabled;
    int               m_bePoints;
+   bool              m_beUseR;
+   double            m_beAtR;
+   int               m_beOffsetPoints;
+   double            m_slBufferATR;
+   int               m_slATRPeriod;
+   bool              m_structureTP;
+   int               m_structureBufferPoints;
+   ENUM_SMC_TRAIL_MODE m_trailMode;
+   double            m_trailStartR;
+   int               m_trailATRPeriod;
+   double            m_trailATRMult;
+   int               m_trailSwingBars;
+   int               m_trailStepPoints;
+   bool              m_partialEnabled;
+   double            m_partialAtR;
+   double            m_partialPercent;
+   double            m_oppExitMinProfitR;
+   int               m_oppExitMinHoldBars;
+   string            m_managementFile;
+   int               m_managementHandle;
+   double            m_openRiskPrice;
+   bool              m_partialDone;
    double            m_lots;
    long              m_magic;
    ENUM_TIMEFRAMES   m_obTF;
@@ -357,6 +379,8 @@ private:
             m_openRiskMoney=actual;
          else
             m_openRiskMoney=fallbackRisk;
+         m_openRiskPrice=MathAbs(fill-stop);
+         m_partialDone=false;
          m_openTime=opened;
         }
       else
@@ -368,17 +392,113 @@ private:
             m_openRiskMoney=actual;
          else
             m_openRiskMoney=fallbackRisk;
+         m_openRiskPrice=MathAbs(fill-stop);
+         m_partialDone=false;
          m_openTime=TimeCurrent();
         }
       m_openObId=obId;
       m_openScore=score;
      }
 
+   bool RecentATR(const int period,double &atr) const
+     {
+      atr=0.0;
+      if(period<1 || m_obTF==PERIOD_CURRENT)
+         return false;
+      MqlRates rates[];
+      ArraySetAsSeries(rates,true);
+      int need=period+1;
+      int got=CopyRates(_Symbol,m_obTF,1,need,rates);
+      if(got<need)
+         return false;
+      double sum=0.0;
+      for(int i=0; i<period; i++)
+        {
+         double tr1=rates[i].high-rates[i].low;
+         double tr2=MathAbs(rates[i].high-rates[i+1].close);
+         double tr3=MathAbs(rates[i].low-rates[i+1].close);
+         sum+=MathMax(tr1,MathMax(tr2,tr3));
+        }
+      atr=sum/period;
+      return (MathIsValidNumber(atr) && atr>0.0);
+     }
+
+   double NearestOppositeTarget(const CSMCDetector &det,const int dir,
+                                const double entry,long &targetId) const
+     {
+      targetId=0;
+      int want=(dir==SMC_DIR_BULL) ? SMC_DIR_BEAR : SMC_DIR_BULL;
+      SOrderBlock obs[];
+      int n=det.GetLiveOBs(want,obs);
+      double target=0.0;
+      for(int i=0; i<n; i++)
+        {
+         double edge=(dir==SMC_DIR_BULL) ? obs[i].bottom : obs[i].top;
+         if((dir==SMC_DIR_BULL && edge<=entry) || (dir==SMC_DIR_BEAR && edge>=entry))
+            continue;
+         if(target==0.0 || (dir==SMC_DIR_BULL && edge<target) ||
+            (dir==SMC_DIR_BEAR && edge>target))
+           {
+            target=edge;
+            targetId=obs[i].id;
+           }
+        }
+      return target;
+     }
+
+   void LogManagement(const string action,const string reason,const ulong ticket,
+                      const int dir,const double price,const double slBefore,
+                      const double slAfter,const double tp,const double rMultiple)
+     {
+      if(StringLen(m_managementFile)==0)
+         return;
+      if(m_managementHandle==INVALID_HANDLE)
+        {
+         m_managementHandle=FileOpen(m_managementFile,FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON,',');
+         if(m_managementHandle==INVALID_HANDLE)
+            return;
+         if(FileSize(m_managementHandle)==0)
+            FileWrite(m_managementHandle,"time","symbol","position_id","ticket","action","reason",
+                      "direction","price","sl_before","sl_after","tp","r_multiple");
+         FileSeek(m_managementHandle,0,SEEK_END);
+        }
+      FileWrite(m_managementHandle,TimeToString(TimeCurrent(),TIME_DATE|TIME_SECONDS),_Symbol,
+                m_openPosId,ticket,action,reason,dir==SMC_DIR_BULL ? "BUY" : "SELL",
+                DoubleToString(price,_Digits),DoubleToString(slBefore,_Digits),
+                DoubleToString(slAfter,_Digits),DoubleToString(tp,_Digits),DoubleToString(rMultiple,3));
+      FileFlush(m_managementHandle);
+     }
+
+   bool HasExitDealForPosition(const long identifier)
+     {
+      if(identifier<=0 || !HistorySelectByPosition((ulong)identifier))
+         return false;
+      for(int i=0; i<HistoryDealsTotal(); i++)
+        {
+         ulong deal=HistoryDealGetTicket(i);
+         if(deal==0)
+            continue;
+         ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+         if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY)
+            return true;
+        }
+      return false;
+     }
+
 public:
                      CSMCTradeEngine(void) : m_enabled(false),m_oppExit(false),m_rr(1.0),
                         m_ride(false),m_alerts(true),m_guard(NULL),m_riskPct(false),
-                        m_riskPercent(0.5),m_beEnabled(false),m_bePoints(100),m_lots(0.01),
-                        m_magic(0),m_obTF(PERIOD_CURRENT),m_ready(false),m_warned(false),
+                        m_riskPercent(0.5),m_beEnabled(false),m_bePoints(100),
+                        m_beUseR(true),m_beAtR(1.0),m_beOffsetPoints(0),
+                        m_slBufferATR(0.0),m_slATRPeriod(14),m_structureTP(false),
+                        m_structureBufferPoints(0),m_trailMode(SMC_TRAIL_OFF),
+                        m_trailStartR(1.0),m_trailATRPeriod(14),m_trailATRMult(2.0),
+                        m_trailSwingBars(5),m_trailStepPoints(10),
+                        m_partialEnabled(false),m_partialAtR(1.0),m_partialPercent(50.0),
+                        m_oppExitMinProfitR(0.0),m_oppExitMinHoldBars(0),
+                        m_managementFile("SMC_Management_Decisions.csv"),m_managementHandle(INVALID_HANDLE),
+                        m_openRiskPrice(0.0),m_partialDone(false),
+                        m_lots(0.01),m_magic(0),m_obTF(PERIOD_CURRENT),m_ready(false),m_warned(false),
                         m_sent(0),m_closed(0),m_beMoved(0),m_rideExits(0),m_alerted(0),
                         m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
                         m_openTime(0),m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
@@ -419,7 +539,59 @@ public:
       m_pendingStop=0.0;
       m_pendingDir=SMC_DIR_BULL;
       m_openPosId=0;
+      m_openRiskPrice=0.0;
+      m_partialDone=false;
+      if(m_managementHandle!=INVALID_HANDLE)
+        {
+         FileClose(m_managementHandle);
+         m_managementHandle=INVALID_HANDLE;
+        }
       SyncPositionTracking();
+     }
+
+   void ConfigureManagement(const bool beUseR,const double beAtR,const int beOffsetPoints,
+                            const double slBufferATR,const int slATRPeriod,
+                            const bool structureTP,const int structureBufferPoints,
+                            const ENUM_SMC_TRAIL_MODE trailMode,const double trailStartR,
+                            const int trailATRPeriod,const double trailATRMult,
+                            const int trailSwingBars,const int trailStepPoints,
+                            const bool partialEnabled,const double partialAtR,
+                            const double partialPercent,const double oppositeMinProfitR,
+                            const int oppositeMinHoldBars,const string managementFile)
+     {
+      m_beUseR=beUseR;
+      m_beAtR=MathMax(0.01,beAtR);
+      m_beOffsetPoints=MathMax(0,beOffsetPoints);
+      m_slBufferATR=MathMax(0.0,slBufferATR);
+      m_slATRPeriod=MathMax(1,slATRPeriod);
+      m_structureTP=structureTP;
+      m_structureBufferPoints=MathMax(0,structureBufferPoints);
+      m_trailMode=trailMode;
+      m_trailStartR=MathMax(0.0,trailStartR);
+      m_trailATRPeriod=MathMax(1,trailATRPeriod);
+      m_trailATRMult=MathMax(0.1,trailATRMult);
+      m_trailSwingBars=MathMax(2,trailSwingBars);
+      m_trailStepPoints=MathMax(0,trailStepPoints);
+      m_partialEnabled=partialEnabled;
+      m_partialAtR=MathMax(0.01,partialAtR);
+      m_partialPercent=MathMax(1.0,MathMin(90.0,partialPercent));
+      m_oppExitMinProfitR=MathMax(0.0,oppositeMinProfitR);
+      m_oppExitMinHoldBars=MathMax(0,oppositeMinHoldBars);
+      m_managementFile=managementFile;
+      if(m_managementHandle!=INVALID_HANDLE)
+        {
+         FileClose(m_managementHandle);
+         m_managementHandle=INVALID_HANDLE;
+        }
+     }
+
+   void CloseManagementFile(void)
+     {
+      if(m_managementHandle!=INVALID_HANDLE)
+        {
+         FileClose(m_managementHandle);
+         m_managementHandle=INVALID_HANDLE;
+        }
      }
 
    void SetEnabled(const bool on) { if(on!=m_enabled) { m_enabled=on; Print("[SMC-TRADE] execution ",on ? "ON" : "OFF"); } }
@@ -532,26 +704,31 @@ public:
          m_openScore=0.0;
         }
 
-      // Re-evaluate the exposure after partial fills/volume changes. Do not overwrite
-      // the original R denominator after the stop has already been moved to breakeven.
+      // Preserve the original R denominator after stop changes and partial closes.
+      // If this EA restarted, reconstruct it only when the current stop is still on the loss side.
       double sl=PositionGetDouble(POSITION_SL);
       double entry=PositionGetDouble(POSITION_PRICE_OPEN);
       double volume=PositionGetDouble(POSITION_VOLUME);
-      if(sl>0.0)
+      if(m_openRiskPrice<=0.0 && sl>0.0 &&
+         ((dir==SMC_DIR_BULL && sl<entry) || (dir==SMC_DIR_BEAR && sl>entry)))
+         m_openRiskPrice=MathAbs(entry-sl);
+      if(m_openRiskMoney<=0.0 && sl>0.0)
         {
-         double currentRisk=0.0;
-         if(LossAtStop(dir,volume,entry,sl,currentRisk))
-            m_openRiskMoney=currentRisk;
+         double initialRisk=0.0;
+         if(LossAtStop(dir,volume,entry,sl,initialRisk))
+            m_openRiskMoney=initialRisk;
         }
-
       if(recovered)
-         PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; estimated risk %.2f",
-                     m_openPosId,m_openRiskMoney);
+         m_partialDone=HasExitDealForPosition(identifier);
+      if(recovered)
+         PrintFormat("[SMC-TRADE] recovered open position %I64d; risk estimate %.2f (%.5f price)",
+                     m_openPosId,m_openRiskMoney,m_openRiskPrice);
      }
 
    //--- A signal is sized and margin-checked before an order request is sent.
    bool OnSignal(const int dir,const double obTop,const double obBottom,
-                 const long obId,const long cisdId,const double score=0.0)
+                 const long obId,const long cisdId,const CSMCDetector &det,
+                 const double score=0.0)
      {
       if(!m_ready || (!m_enabled && !m_alerts))
          return false;
@@ -572,10 +749,43 @@ public:
       double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
       double entry=(dir==SMC_DIR_BULL) ? tick.ask : tick.bid;
       double sl=(dir==SMC_DIR_BULL) ? obBottom : obTop;
+      if(m_slBufferATR>0.0)
+        {
+         double atr=0.0;
+         if(!RecentATR(m_slATRPeriod,atr))
+           {
+            m_skipped++;
+            m_last="skip: closed-bar ATR unavailable for initial stop buffer";
+            Print("[SMC-TRADE] ",m_last);
+            return false;
+           }
+         sl+=(dir==SMC_DIR_BULL ? -atr*m_slBufferATR : atr*m_slBufferATR);
+        }
       sl=NormalizeDouble(sl,digits);
       double risk=(dir==SMC_DIR_BULL) ? entry-sl : sl-entry;
       double tp=m_ride ? 0.0 : ((dir==SMC_DIR_BULL) ? entry+risk*m_rr : entry-risk*m_rr);
       tp=(tp>0.0) ? NormalizeDouble(tp,digits) : 0.0;
+      if(!m_ride && m_structureTP)
+        {
+         long targetId=0;
+         double target=NearestOppositeTarget(det,dir,entry,targetId);
+         if(target>0.0)
+           {
+            target+=(dir==SMC_DIR_BULL ? -1.0 : 1.0)*m_structureBufferPoints*point;
+            target=NormalizeDouble(target,digits);
+            bool ahead=(dir==SMC_DIR_BULL ? target-entry>stops : entry-target>stops);
+            if(ahead)
+              {
+               tp=target;
+               PrintFormat("[SMC-TRADE] structure TP selected at opposite OB #%I64d (%.*f)",
+                           targetId,digits,tp);
+              }
+            else
+               Print("[SMC-TRADE] opposing OB target is too close; fixed R:R target retained");
+           }
+         else
+            Print("[SMC-TRADE] no opposing OB target ahead; fixed R:R target retained");
+        }
 
       if(point<=0.0 || risk<=0.0 || risk<=stops)
         {
@@ -900,6 +1110,8 @@ public:
       m_openObId=0;
       m_openScore=0.0;
       m_openRiskMoney=0.0;
+      m_openRiskPrice=0.0;
+      m_partialDone=false;
       m_openTime=0;
      }
 
@@ -933,49 +1145,160 @@ public:
 
    bool ManageOpenPosition(void)
      {
-      if(!m_enabled || !m_beEnabled || !m_ready)
+      // Management remains active when entry execution is switched off.
+      if(!m_ready)
          return false;
       ulong ticket=0;
-      int posDir=0;
+      int dir=0;
       datetime opened=0;
-      if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
          return false;
-
+      MqlTick tick;
+      if(!SymbolInfoTick(_Symbol,tick))
+         return false;
       double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
-      if(point<=0.0)
+      if(point<=0.0 || tick.bid<=0.0 || tick.ask<=0.0)
          return false;
       int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
       double entry=NormalizeDouble(PositionGetDouble(POSITION_PRICE_OPEN),digits);
       double sl=PositionGetDouble(POSITION_SL);
       double tp=PositionGetDouble(POSITION_TP);
-      double price=PositionGetDouble(POSITION_PRICE_CURRENT);
-      double profit=(posDir==SMC_DIR_BULL) ? price-entry : entry-price;
-      if(profit<m_bePoints*point)
+      double price=(dir==SMC_DIR_BULL ? tick.bid : tick.ask);
+      double move=(dir==SMC_DIR_BULL ? price-entry : entry-price);
+      double rPrice=m_openRiskPrice;
+      if(rPrice<=0.0 && sl>0.0 &&
+         ((dir==SMC_DIR_BULL && sl<entry) || (dir==SMC_DIR_BEAR && sl>entry)))
+         rPrice=MathAbs(entry-sl);
+      double r=(rPrice>0.0 ? move/rPrice : 0.0);
+
+      if(m_partialEnabled && !m_partialDone && rPrice>0.0 && r>=m_partialAtR)
+        {
+         double volume=PositionGetDouble(POSITION_VOLUME);
+         double minVol=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+         double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+         if(AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
+           {
+            m_partialDone=true;
+            LogManagement("PARTIAL_SKIPPED","partial close requires hedging account",ticket,dir,
+                          price,sl,sl,tp,r);
+           }
+         else if(step>0.0 && minVol>0.0)
+           {
+            double closeVol=NormalizeDouble(MathFloor(volume*m_partialPercent/100.0/step+1e-10)*step,
+                                            VolumeDigits(step));
+            double remain=volume-closeVol;
+            if(closeVol<minVol-1e-9 || remain<minVol-1e-9)
+              {
+               m_partialDone=true;
+               LogManagement("PARTIAL_SKIPPED","broker volume cannot be split into valid parts",
+                             ticket,dir,price,sl,sl,tp,r);
+              }
+            else
+              {
+               bool ok=m_trade.PositionClosePartial(ticket,closeVol);
+               uint rc=m_trade.ResultRetcode();
+               if(ok && (rc==TRADE_RETCODE_DONE || rc==TRADE_RETCODE_DONE_PARTIAL) &&
+                  PositionSelectByTicket(ticket) &&
+                  PositionGetDouble(POSITION_VOLUME)<volume-1e-9)
+                 {
+                  m_partialDone=true;
+                  LogManagement("PARTIAL_CLOSE","R threshold reached",ticket,dir,price,sl,sl,tp,r);
+                 }
+               else
+                  LogManagement("PARTIAL_FAILED",m_trade.ResultRetcodeDescription(),ticket,dir,
+                                price,sl,sl,tp,r);
+              }
+           }
+        }
+
+      if(!PositionSelectByTicket(ticket))
          return false;
-      if(sl!=0.0 && ((posDir==SMC_DIR_BULL && sl>=entry) ||
-                     (posDir==SMC_DIR_BEAR && sl<=entry)))
+      sl=PositionGetDouble(POSITION_SL);
+      tp=PositionGetDouble(POSITION_TP);
+      double desired=sl;
+      bool be=false,trail=false;
+      string action="";
+      bool beReady=(m_beEnabled && ((m_beUseR && rPrice>0.0 && r>=m_beAtR) ||
+                                   (!m_beUseR && move>=m_bePoints*point)));
+      if(beReady)
+        {
+         double beSL=NormalizeDouble(entry+(dir==SMC_DIR_BULL ? 1.0 : -1.0)*m_beOffsetPoints*point,digits);
+         bool tighter=(dir==SMC_DIR_BULL ? (desired<=0.0 || beSL>desired+point*0.5)
+                                            : (desired<=0.0 || beSL<desired-point*0.5));
+         if(tighter)
+           {
+            desired=beSL;
+            be=true;
+            action="BREAK_EVEN";
+           }
+        }
+
+      if(m_trailMode!=SMC_TRAIL_OFF && rPrice>0.0 && r>=m_trailStartR)
+        {
+         double candidate=0.0;
+         bool found=false;
+         if(m_trailMode==SMC_TRAIL_ATR)
+           {
+            double atr=0.0;
+            if(RecentATR(m_trailATRPeriod,atr))
+              {
+               candidate=(dir==SMC_DIR_BULL ? price-atr*m_trailATRMult : price+atr*m_trailATRMult);
+               found=true;
+              }
+           }
+         else if(m_trailMode==SMC_TRAIL_SWING)
+           {
+            if(dir==SMC_DIR_BULL)
+              {
+               int sh=iLowest(_Symbol,m_obTF,MODE_LOW,m_trailSwingBars,1);
+               if(sh>=1){candidate=iLow(_Symbol,m_obTF,sh);found=(candidate>0.0);}
+              }
+            else
+              {
+               int sh=iHighest(_Symbol,m_obTF,MODE_HIGH,m_trailSwingBars,1);
+               if(sh>=1){candidate=iHigh(_Symbol,m_obTF,sh);found=(candidate>0.0);}
+              }
+           }
+         if(found)
+           {
+            candidate=NormalizeDouble(candidate,digits);
+            double step=MathMax(1,m_trailStepPoints)*point;
+            bool tighter=(dir==SMC_DIR_BULL ? (desired<=0.0 || candidate>desired+step)
+                                               : (desired<=0.0 || candidate<desired-step));
+            if(tighter)
+              {
+               desired=candidate;
+               trail=true;
+               action=(action=="" ? "TRAIL" : action+"+TRAIL");
+              }
+           }
+        }
+
+      if(desired<=0.0 || MathAbs(desired-sl)<point*0.5)
          return false;
       double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
-      if(MathAbs(price-entry)<=stops)
+      double freeze=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_FREEZE_LEVEL)*point;
+      double minDist=MathMax(stops,freeze);
+      bool valid=(dir==SMC_DIR_BULL ? desired<tick.bid-minDist : desired>tick.ask+minDist);
+      if(!valid)
          return false;
-
-      if(!ModifyConfirmed(ticket,entry,tp))
+      if(!ModifyConfirmed(ticket,desired,tp))
         {
-         m_last=StringFormat("break-even modification not confirmed: %u (%s)",
-                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
-         Print("[SMC-TRADE] ",m_last);
+         LogManagement("STOP_MODIFY_FAILED",m_trade.ResultRetcodeDescription(),ticket,dir,
+                       price,sl,desired,tp,r);
          return false;
         }
-      m_beMoved++;
-      m_last=StringFormat("stop moved to break even at %.*f (%.0f points in profit)",
-                          digits,entry,profit/point);
-      Print("[SMC-TRADE] ",m_last);
-      return true;
+      if(be)
+         m_beMoved++;
+      LogManagement(action,"broker modification confirmed",ticket,dir,price,sl,desired,tp,r);
+      m_last=StringFormat("%s stop updated at %.2f R",action,r);
+      Print("[SMC-MANAGE] ",m_last);
+      return (be || trail);
      }
 
    bool RideOpenPosition(const CSMCDetector &det)
      {
-      if(!m_enabled || !m_ride || !m_ready)
+      if(!m_ride || !m_ready)
          return false;
       ulong ticket=0;
       int posDir=0;
@@ -1047,7 +1370,7 @@ public:
 
    bool OnOppositeBlockRetest(const SSMCEvent &e,const CSMCDetector &det,const bool zorder)
      {
-      if(!m_enabled || !m_oppExit || !m_ready || e.historical || e.type!=SMC_EVT_OB_RETEST)
+      if(!m_oppExit || !m_ready || e.historical || e.type!=SMC_EVT_OB_RETEST)
          return false;
       ulong ticket=0;
       int posDir=0;
@@ -1061,6 +1384,32 @@ public:
       SOrderBlock ob;
       if(idx<0 || !det.GetOB(idx,ob) || ob.confirmTime<=opened)
          return false;
+      int heldBars=iBarShift(_Symbol,m_obTF,opened,false);
+      if(m_oppExitMinHoldBars>0 && heldBars>=0 && heldBars<m_oppExitMinHoldBars)
+        {
+         LogManagement("OPPOSITE_EXIT_SUPPRESSED","minimum holding bars not reached",ticket,
+                       posDir,PositionGetDouble(POSITION_PRICE_CURRENT),PositionGetDouble(POSITION_SL),
+                       PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),0.0);
+         return false;
+        }
+      if(m_oppExitMinProfitR>0.0 && m_openRiskPrice>0.0)
+        {
+         MqlTick q;
+         if(SymbolInfoTick(_Symbol,q))
+           {
+            double entryPrice=PositionGetDouble(POSITION_PRICE_OPEN);
+            double px=(posDir==SMC_DIR_BULL ? q.bid : q.ask);
+            double moved=(posDir==SMC_DIR_BULL ? px-entryPrice : entryPrice-px);
+            double liveR=moved/m_openRiskPrice;
+            if(liveR<m_oppExitMinProfitR)
+              {
+               LogManagement("OPPOSITE_EXIT_SUPPRESSED","minimum profit R not reached",ticket,
+                             posDir,px,PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_SL),
+                             PositionGetDouble(POSITION_TP),liveR);
+               return false;
+              }
+           }
+        }
       if(!CloseConfirmed(ticket,identifier))
         {
          m_last=StringFormat("opposite-block close not confirmed: %u (%s)",

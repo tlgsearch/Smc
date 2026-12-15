@@ -163,7 +163,27 @@ input bool                       InpDecisionLog         = true;                 
 input string                     InpDecisionFile        = "SMC_Decisions.csv";   // Entry decision audit in the common Files folder
 input string                     InpResultFile         = "SMC_Results.csv";      // Closed-trade results with their scores, in the common Files folder
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
-input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
+input int                        InpBreakEvenPoints    = 4000;                   // Legacy fixed-points BE trigger when R mode is OFF
+input group "=== Trade Management / Exit Optimisation ==="
+input bool                       InpBreakEvenUseR      = true;                   // Use original trade R rather than fixed points for BE
+input double                     InpBreakEvenAtR       = 1.0;                    // BE activation in initial-risk multiples
+input int                        InpBreakEvenOffsetPoints = 0;                   // Optional points locked beyond entry
+input double                     InpSLBufferATR        = 0.0;                    // Additional closed-bar ATR beyond OB stop (0 = off)
+input int                        InpSLATRPeriod        = 14;                     // Initial stop buffer ATR period
+input bool                       InpStructureTakeProfit = false;                 // Use nearest opposite live OB instead of fixed R:R
+input int                        InpStructureTargetBufferPoints = 0;             // Take profit this many points before opposite OB edge
+input ENUM_SMC_TRAIL_MODE        InpTrailingMode       = SMC_TRAIL_OFF;           // OFF, ATR, or swing trailing
+input double                     InpTrailStartR        = 1.0;                    // Start trailing after this initial R
+input int                        InpTrailATRPeriod     = 14;                     // ATR trailing period on OB timeframe
+input double                     InpTrailATRMult       = 2.0;                    // ATR trailing distance multiplier
+input int                        InpTrailSwingBars     = 5;                      // Closed bars for swing-extreme trailing
+input int                        InpTrailStepPoints    = 10;                     // Minimum stop improvement in points
+input bool                       InpPartialProfitEnabled = false;                // Optional partial close (hedging accounts only)
+input double                     InpPartialAtR         = 1.0;                    // Partial close trigger in initial R
+input double                     InpPartialClosePercent = 50.0;                  // Position volume to close
+input double                     InpOppositeExitMinProfitR = 0.0;                 // Minimum profit R before opposite-OB exit (0 = off)
+input int                        InpOppositeExitMinHoldBars = 0;                  // Minimum OB bars held before opposite-OB exit (0 = off)
+input string                     InpManagementDecisionFile = "SMC_Management_Decisions.csv"; // Management audit CSV
 input group "=== Capital Protection ==="
 input bool                       InpCapitalGuards      = true;                  // Master protection switch (ON by default)
 input double                     InpGuardDailyLoss     = 2.0;                   // Stop new trades after equity falls this % below the saved active-day baseline (0 = off)
@@ -297,6 +317,16 @@ double PanelInputFingerprint(const SSMCPanelState &d)
    f += "|" + IntegerToString(InpHigherTrendATRPeriod) + "|" + DoubleToString(InpHigherTrendATRMult,2);
    f += "|" + IntegerToString(InpStructureAlignment ? 1 : 0) + "|" + IntegerToString((int)InpTestDirectionMode);
    f += "|" + IntegerToString(InpTrendDecisionLog ? 1 : 0) + "|" + InpTrendDecisionFile;
+   f += "|" + IntegerToString(InpBreakEvenUseR ? 1 : 0) + "|" + DoubleToString(InpBreakEvenAtR,2);
+   f += "|" + IntegerToString(InpBreakEvenOffsetPoints) + "|" + DoubleToString(InpSLBufferATR,3);
+   f += "|" + IntegerToString(InpSLATRPeriod) + "|" + IntegerToString(InpStructureTakeProfit ? 1 : 0);
+   f += "|" + IntegerToString(InpStructureTargetBufferPoints) + "|" + IntegerToString((int)InpTrailingMode);
+   f += "|" + DoubleToString(InpTrailStartR,2) + "|" + IntegerToString(InpTrailATRPeriod);
+   f += "|" + DoubleToString(InpTrailATRMult,2) + "|" + IntegerToString(InpTrailSwingBars);
+   f += "|" + IntegerToString(InpTrailStepPoints) + "|" + IntegerToString(InpPartialProfitEnabled ? 1 : 0);
+   f += "|" + DoubleToString(InpPartialAtR,2) + "|" + DoubleToString(InpPartialClosePercent,1);
+   f += "|" + DoubleToString(InpOppositeExitMinProfitR,2) + "|" + IntegerToString(InpOppositeExitMinHoldBars);
+   f += "|" + InpManagementDecisionFile;
    //--- cheap positional checksum: any edited character moves it
    double h = 0.0;
    for(int i = 0; i < StringLen(f); i++)
@@ -638,7 +668,7 @@ int OnInit(void)
    if(g_persistPanel)
       GlobalVariableSet(fpKey, fpNow);
    SyncTimeframesFromPanel();          // OB / CISD timeframes come from the panel state
-   if(!ValidateDirectionalInputs())
+   if(!ValidateDirectionalInputs() || !ValidateManagementInputs())
       return INIT_PARAMETERS_INCORRECT;
 
    SSMCSettings s;
@@ -656,6 +686,13 @@ int OnInit(void)
    g_trade.Init(InpEnableTrading, InpLots, InpMagic, InpSlippage,
                 InpTargetRR, InpBreakEven, InpBreakEvenPoints, InpRideTrend, InpEntryAlert,
                 InpRiskPercentMode, InpRiskPercent);
+   g_trade.ConfigureManagement(InpBreakEvenUseR,InpBreakEvenAtR,InpBreakEvenOffsetPoints,
+                               InpSLBufferATR,InpSLATRPeriod,InpStructureTakeProfit,
+                               InpStructureTargetBufferPoints,InpTrailingMode,InpTrailStartR,
+                               InpTrailATRPeriod,InpTrailATRMult,InpTrailSwingBars,
+                               InpTrailStepPoints,InpPartialProfitEnabled,InpPartialAtR,
+                               InpPartialClosePercent,InpOppositeExitMinProfitR,
+                               InpOppositeExitMinHoldBars,InpManagementDecisionFile);
    //--- The tester keeps GlobalVariables between runs, so a halt from the previous
    //--- backtest would otherwise be inherited and quietly flatten this one.
    g_guard.Configure(InpCapitalGuards, InpGuardDailyLoss, InpGuardWeeklyLoss, InpGuardMaxConsec,
@@ -688,6 +725,25 @@ int OnInit(void)
    return INIT_SUCCEEDED;
   }
 
+bool ValidateManagementInputs(void)
+  {
+   if(InpBreakEvenAtR<=0.0 || InpBreakEvenOffsetPoints<0 ||
+      InpSLBufferATR<0.0 || InpSLBufferATR>2.0 ||
+      InpSLATRPeriod<1 || InpSLATRPeriod>500 ||
+      InpStructureTargetBufferPoints<0)
+      return false;
+   if((int)InpTrailingMode<(int)SMC_TRAIL_OFF || (int)InpTrailingMode>(int)SMC_TRAIL_SWING ||
+      InpTrailStartR<0.0 || InpTrailATRPeriod<1 || InpTrailATRPeriod>500 ||
+      InpTrailATRMult<=0.0 || InpTrailSwingBars<2 || InpTrailSwingBars>1000 ||
+      InpTrailStepPoints<0)
+      return false;
+   if(InpPartialAtR<=0.0 || InpPartialClosePercent<1.0 || InpPartialClosePercent>90.0 ||
+      InpOppositeExitMinProfitR<0.0 || InpOppositeExitMinHoldBars<0 ||
+      InpTargetRR<=0.0 || InpTargetRR>20.0)
+      return false;
+   return true;
+  }
+
 //+------------------------------------------------------------------+
 //| Strategy Tester summary. Diagnostics only: it runs after the test |
 //| and touches nothing the strategy uses.                            |
@@ -718,6 +774,7 @@ void OnDeinit(const int reason)
    EventKillTimer();
    SMC_ConfidenceClose();
    g_trade.CloseResultFile();
+   g_trade.CloseManagementFile();
    DeinitCISD();
    DeinitConnection();
    if(InpLogLevel >= SMC_LOG_EVENTS)
@@ -1749,7 +1806,7 @@ void TradeConfirmedSetup(const SConnEvent &e)
 
    if(!accepted)
       return;                         // rejected candidates never reach the order engine
-   g_trade.OnSignal(e.dir,ob.top,ob.bottom,e.obId,e.cisdId,conf.total);
+   g_trade.OnSignal(e.dir,ob.top,ob.bottom,e.obId,e.cisdId,g_detector,conf.total);
   }
 
 //+------------------------------------------------------------------+
