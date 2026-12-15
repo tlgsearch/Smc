@@ -52,7 +52,8 @@ All models answer one question: how many lots for this trade. The money form is 
 ```
 oneLotLoss = -OrderCalcProfit(orderType, symbol, 1.0, entry, stop)
 rawLots    = riskMoney / oneLotLoss
-lots       = floor(rawLots / volumeStep) × volumeStep
+lots       = minVolume + floor((rawLots - minVolume) / volumeStep) × volumeStep
+             (only when rawLots >= minVolume)
 
 finalStopLoss = -OrderCalcProfit(orderType, symbol, lots, entry, stop)
 require finalStopLoss <= riskMoney
