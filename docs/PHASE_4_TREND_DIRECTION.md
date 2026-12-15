@@ -8,7 +8,7 @@
 
 The existing trend filter is not hardcoded to H1. It uses the selected Order Block timeframe (for example H1, H4 or M15). At the CISD confirmation timestamp it selects the most recent OB-timeframe candle that had already closed. It then calculates:
 
-$
+\[
 \mathrm{TrendScore}=
 \frac{\mathrm{Close}_{t}-\mathrm{Close}_{t-L}}{\mathrm{ATR}_{P}}
 $
@@ -40,11 +40,11 @@ The existing baseline remains ON by default. The familiar preset lookback and th
 
 The optional choppiness filter uses a directional-efficiency ratio over the configured OB-timeframe lookback:
 
-$
+\[
 \mathrm{EfficiencyRatio}=
 \frac{|\mathrm{Close}_{t}-\mathrm{Close}_{t-L}|}
 {\sum_{i=t-L+1}^{t}|\mathrm{Close}_{i}-\mathrm{Close}_{i-1}|}
-$
+\]
 
 The ratio is bounded between 0 and 1. Values near 0 indicate a lot of back-and-forth movement relative to net progress; values near 1 indicate a more directional path. With the filter enabled, the candidate must meet `InpTrendMinEfficiency`. This is a simple price-path filter, not a complete market-regime classifier. It does not use future candles.
 
