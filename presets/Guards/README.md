@@ -55,8 +55,11 @@ after the next period boundary. Once breached, new entries remain blocked until 
 even if equity later recovers. The
 five-loss streak pauses entries until the next server day. The 12% high-water stop latches a halt
 and requests that this EA's chart-symbol/magic position be closed; failed close attempts remain
-pending and are retried until the position is confirmed closed. The spread guard reads the live
-ask/bid tick and refuses the entry when the spread exceeds 3% of the entry-to-stop distance.
+pending and are retried until the position is confirmed closed. State is stored separately by
+account, magic number and chart symbol. The prior unscoped Global Variable keys are not imported
+because they did not identify the account and could carry a halt across accounts. Each chart
+instance therefore starts a new baseline on first upgrade initialization. The spread guard reads
+the live ask/bid tick and refuses the entry when the spread exceeds 3% of the entry-to-stop distance.
 
 The 2023–2026 historical table above is from the previous implementation and does not validate
 these changed behaviours. Re-run the guard breach, restart and failed-close cases in MT5 before
