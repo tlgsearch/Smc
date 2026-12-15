@@ -53,6 +53,10 @@ private:
    int               m_skipped;
    string            m_last;
    ulong             m_pendingOrder;
+   long              m_pendingObId;
+   double            m_pendingScore;
+   int               m_pendingDir;
+   double            m_pendingStop;
 
    //--- Find the open position owned by this EA on this chart symbol.
    bool FindPosition(ulong &ticket,int &dir,datetime &opened) const
@@ -341,7 +345,8 @@ public:
                         m_sent(0),m_closed(0),m_beMoved(0),m_rideExits(0),m_alerted(0),
                         m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
                         m_openTime(0),m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
-                        m_pendingOrder(0) {}
+                        m_pendingOrder(0),m_pendingObId(0),m_pendingScore(0.0),
+                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0) {}
 
    void Init(const bool enabled,const double lots,const long magic,const int slippage,
              const double rr,const bool beEnabled,const int bePoints,const bool ride,
@@ -372,6 +377,10 @@ public:
       m_skipped=0;
       m_last="";
       m_pendingOrder=0;
+      m_pendingObId=0;
+      m_pendingScore=0.0;
+      m_pendingStop=0.0;
+      m_pendingDir=SMC_DIR_BULL;
       m_openPosId=0;
       SyncPositionTracking();
      }
@@ -681,6 +690,10 @@ public:
       if(apiOk && rc==TRADE_RETCODE_PLACED && order>0)
         {
          m_pendingOrder=order;
+         m_pendingObId=obId;
+         m_pendingScore=score;
+         m_pendingDir=dir;
+         m_pendingStop=sl;
          m_last=StringFormat("order %I64u placed; waiting for broker fill confirmation",order);
          Print("[SMC-TRADE] ",m_last);
          return false;
@@ -694,7 +707,8 @@ public:
       return false;
      }
 
-   //--- Check whether a previously PLACED order has become filled or terminal.
+   //--- Reconcile a previously PLACED order only after its terminal history
+   //--- state and actual position/deal history can be inspected.
    void RefreshPendingOrder(void)
      {
       if(m_pendingOrder==0)
@@ -712,23 +726,82 @@ public:
       if(active)
          return;
 
-      if(HistoryOrderSelect(m_pendingOrder))
+      if(!HistoryOrderSelect(m_pendingOrder))
+         return; // history may not have synchronised yet; retry on the next tick
+
+      ulong order=m_pendingOrder;
+      ENUM_ORDER_STATE state=(ENUM_ORDER_STATE)HistoryOrderGetInteger(order,ORDER_STATE);
+      long positionId=HistoryOrderGetInteger(order,ORDER_POSITION_ID);
+
+      if(positionId>0)
         {
-         ENUM_ORDER_STATE state=(ENUM_ORDER_STATE)HistoryOrderGetInteger(m_pendingOrder,ORDER_STATE);
-         if(state==ORDER_STATE_FILLED || state==ORDER_STATE_PARTIAL)
+         SyncPositionTracking();
+
+         if(m_openPosId<=0)
            {
-            SyncPositionTracking();
-            m_last=StringFormat("order %I64u completed; position tracking synchronised",m_pendingOrder);
-            Print("[SMC-TRADE] ",m_last);
+            if(!HistorySelectByPosition((ulong)positionId))
+               return;
+            double totalVolume=0.0;
+            double weightedPrice=0.0;
+            datetime openTime=0;
+            for(int i=0; i<HistoryDealsTotal(); i++)
+              {
+               ulong deal=HistoryDealGetTicket(i);
+               if(deal==0)
+                  continue;
+               ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+               ENUM_DEAL_TYPE type=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
+               if(entry!=DEAL_ENTRY_IN || (type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL))
+                  continue;
+               double volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+               double price=HistoryDealGetDouble(deal,DEAL_PRICE);
+               if(volume<=0.0 || price<=0.0)
+                  continue;
+               totalVolume+=volume;
+               weightedPrice+=volume*price;
+               datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
+               if(openTime==0 || dealTime<openTime)
+                  openTime=dealTime;
+              }
+
+            if(totalVolume<=0.0)
+               return; // keep the pending identifier until entry deals arrive
+            m_openPosId=positionId;
+            m_openTime=openTime;
+            m_openObId=m_pendingObId;
+            m_openScore=m_pendingScore;
+            double risk=0.0;
+            if(LossAtStop(m_pendingDir,totalVolume,weightedPrice/totalVolume,m_pendingStop,risk))
+               m_openRiskMoney=risk;
+            else
+               m_openRiskMoney=0.0;
            }
-         else
+
+         if(m_openPosId==positionId)
            {
-            m_last=StringFormat("order %I64u ended without a confirmed fill (state %d)",
-                                m_pendingOrder,(int)state);
-            Print("[SMC-TRADE] ",m_last);
+            m_openObId=m_pendingObId;
+            m_openScore=m_pendingScore;
+            m_sent++;
+            m_last=StringFormat("placed order %I64u confirmed from deal history; position %I64d reconciled",
+                                order,positionId);
+            Print("[SMC-TRADE] confirmed: ",m_last);
+            m_pendingOrder=0;
+            m_pendingObId=0;
+            m_pendingScore=0.0;
+            m_pendingStop=0.0;
+            if(!PositionIdentifierIsOpen(positionId))
+               RecordClosedTrade(); // also accounts for a trade closed before the next tick
+            return;
            }
         }
+
+      m_last=StringFormat("order %I64u ended without an executed position (state %d)",
+                          order,(int)state);
+      Print("[SMC-TRADE] ",m_last);
       m_pendingOrder=0;
+      m_pendingObId=0;
+      m_pendingScore=0.0;
+      m_pendingStop=0.0;
      }
 
    void RecordClosedTrade(void)
