@@ -79,7 +79,7 @@ Where possible, repeat the primary matched tests with a second broker using that
 
 The generated report includes per-run, matched-pair, symbol, calendar-year, BUY/SELL, walk-forward, parameter-sensitivity and broker summaries. The EA's original entry risk-money is the R denominator; net realized account-currency profit includes commission, swap and fees. Core metrics are:
 - Trade count and win rate.
-- Profit factor on net realized money.
+- Profit factor on original-risk R; money profit factor is retained as a separate diagnostic.
 - Expectancy and total return in R.
 - Net account-currency profit.
 - Maximum drawdown in R, money and percent of starting equity.

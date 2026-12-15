@@ -143,6 +143,10 @@ def groups(ts,keys,deposits):
             (metrics(v,deposits.get(k,0.0))["max_drawdown_pct"] for k,v in by_run.items()),
             default=0.0
         )
+        row["max_drawdown_r"]=max(
+            (metrics(v,deposits.get(k,0.0))["max_drawdown_r"] for k,v in by_run.items()),
+            default=0.0
+        )
         row["run_count"]=len(by_run)
         out.append(row)
     return out
@@ -215,16 +219,17 @@ def sensitivity_rows(ts):
     d=defaultdict(list)
     for t in ts:
         p=t.get("sensitivity_parameter","")
-        if t["period_role"]=="sensitivity_oos" and p:d[(t["variant"],t["symbol"],p)].append(t)
+        if t["period_role"]=="sensitivity_oos" and p:
+            d[(t["variant"],t["broker"],t["symbol"],t["timeframe_pair"],p)].append(t)
     out=[]
-    for (variant,sym,param),items in sorted(d.items()):
+    for (variant,broker,sym,timeframe,param),items in sorted(d.items()):
         vals=defaultdict(list)
         for x in items:vals[str(x.get("sensitivity_value","")).strip()].append(x)
         ordered=[]
         for val,arr in vals.items():ordered.append((num(val),val,metrics(arr)))
         ordered.sort(key=lambda x:(x[0] is None,x[0] if x[0] is not None else x[1]))
         adjacent=sum(1 for a,b in zip(ordered,ordered[1:]) if a[2]["expectancy_r"]>0 and b[2]["expectancy_r"]>0 and a[2]["profit_factor"]>1 and b[2]["profit_factor"]>1)
-        out.append({"variant":variant,"symbol":sym,"parameter":param,"tested_values":len(ordered),
+        out.append({"variant":variant,"broker":broker,"symbol":sym,"timeframe_pair":timeframe,"parameter":param,"tested_values":len(ordered),
           "positive_values":sum(x[2]["expectancy_r"]>0 and x[2]["profit_factor"]>1 for x in ordered),
           "adjacent_positive_pairs":adjacent,"values":"|".join(x[1] for x in ordered)})
     return out
@@ -281,7 +286,10 @@ def main():
     costs=bool(runs) and all(r["costs_verified_flag"] and r.get("execution_model") and r.get("spread_model") and r.get("commission_model") and r.get("slippage_model") for r in runs)
     senseok=bool(sens) and all(x["tested_values"]>=3 and x["adjacent_positive_pairs"]>=1 for x in sens)
     broker_count=len({r["broker"] for r in runs if r["period_role"] in {"out_of_sample","broker_validation"} and r["broker"]})
+    unknown_direction=[x for x in oos if x["direction"]=="UNKNOWN"]
     checks={
+      "trade_export_integrity":{"pass":bool(runs) and bool(trades) and not errors and not unknown_direction,
+        "manifest_runs":len(runs),"trade_rows":len(trades),"errors":len(errors),"unknown_direction_rows":len(unknown_direction)},
       "cost_models_verified":{"pass":costs,"detail":"tester model, spread, commission and slippage documented for every run"},
       "minimum_improved_oos_trades":{"pass":len(imp)>=a.min_oos_trades,"actual":len(imp),"required":a.min_oos_trades},
       "separate_xauusd_oos_sample":{"pass":len(xau)>=a.min_xau_oos_trades,"actual":len(xau),"required":a.min_xau_oos_trades},
@@ -325,6 +333,7 @@ def main():
         lines.append(f"| {k} | {'PASS' if v['pass'] else 'NOT MET'} | {detail} |")
     lines += ["","## XAUUSD and direction","",f"XAUUSD OOS trades: {len(xau)}; BUY OOS trades: {len(buy)}; SELL OOS trades: {len(sell)}.",
       "See buy_sell_comparison.csv for per-symbol, per-run and per-direction results.","",
+      "Net currency P/L in this pooled table is the sum across independent tester runs, not a combined live-portfolio curve.","",
       "## Additional evidence","","See paired_comparison.csv, calendar_year_comparison.csv, walk_forward_comparison.csv, parameter_sensitivity.csv, broker_comparison.csv, and market_regime_comparison.csv.","",
       "## Data quality",""]
     lines += [f"- {x}" for x in errors] if errors else ["- No file/schema errors were reported."]
