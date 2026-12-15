@@ -653,9 +653,6 @@ public:
         }
 
       string comment=StringFormat("SMC OB#%I64d CISD#%I64d",obId,cisdId);
-      if(m_alerts)
-         EntryAlert(dir,entry,sl,tp,obId,true);
-
       ResetLastError();
       bool apiOk=(dir==SMC_DIR_BULL) ? m_trade.Buy(lots,_Symbol,0.0,sl,tp,comment)
                                       : m_trade.Sell(lots,_Symbol,0.0,sl,tp,comment);
@@ -669,6 +666,8 @@ public:
         {
          TrackConfirmedPosition(deal,dir,sl,expectedLoss,obId,score);
          m_sent++;
+         if(m_alerts)
+            EntryAlert(dir,fillPrice>0.0 ? fillPrice : entry,sl,tp,obId,true);
          m_pendingOrder=0;
          if(m_riskPct)
             PrintFormat("[SMC-TRADE] sizing: equity %.2f, budget %.2f (%.2f%%), estimated SL loss %.2f, filled %.4f lots",
@@ -704,6 +703,8 @@ public:
                           apiOk ? "true" : "false",rc,m_trade.ResultRetcodeDescription(),
                           deal,order,filledVolume);
       Print("[SMC-TRADE] ",m_last);
+      if(m_alerts)
+         EntryAlert(dir,entry,sl,tp,obId,false);
       return false;
      }
 
