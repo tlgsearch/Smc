@@ -50,10 +50,14 @@ trendScore   = (close − close[trendBars]) / ATR(14)  signed, already in the en
 All models answer one question: how many lots for this trade. The money form is always
 
 ```
-lots = riskMoney / (R_points × valuePerPointPerLot)
+referenceLoss = -OrderCalcProfit(orderType, symbol, minVolume, entry, stop)
+oneLotLoss    = referenceLoss / minVolume
+rawLots       = riskMoney / oneLotLoss
+lots          = minVolume + floor((rawLots - minVolume) / volumeStep) × volumeStep
+                (only when rawLots >= minVolume)
 
-valuePerPointPerLot = SYMBOL_TRADE_TICK_VALUE × (SYMBOL_POINT / SYMBOL_TRADE_TICK_SIZE)
-R_points            = |entry − stop| / SYMBOL_POINT
+finalStopLoss = -OrderCalcProfit(orderType, symbol, lots, entry, stop)
+require finalStopLoss <= riskMoney
 ```
 
 The models differ only in how `riskMoney` is decided. This matters: with a block-edge stop,
@@ -81,9 +85,16 @@ riskMoney = equity × riskPct            typical riskPct = 0.005 … 0.01
 per 0.01 move. riskMoney = 75. valuePerPointPerLot = 1.00. lots = 75 / 1340 = 0.056 → 0.05
 after rounding to the lot step.
 
-**MQL5 notes.** Compute in `CSMCTradeEngine::OnSignal` where `risk` is already known.
-Round with `MathFloor(lots/step)*step`, clamp to `SYMBOL_VOLUME_MIN/MAX`, then confirm with
-`OrderCalcMargin` and reduce until margin fits free margin with a buffer. Never round up.
+**Phase 2 MQL5 implementation.** `CSMCTradeEngine::OnSignal` calls `OrderCalcProfit()` at
+the broker's minimum valid volume for the proposed entry and block-edge stop, then normalizes
+that result to a one-lot account-currency loss. It divides the account-equity risk budget by
+that normalized loss, rounds the result **down** on the broker's minimum-anchored volume-step
+grid, and refuses the trade if the rounded volume is below `SYMBOL_VOLUME_MIN`. It then
+recalculates the loss at the selected volume and refuses any volume that exceeds the budget.
+`OrderCalcMargin()` is a separate preflight;
+calculation failure or insufficient margin blocks the order. The implementation reserves 10% of
+free margin. It does not silently substitute fixed lots when risk sizing fails. A filled price can
+differ from the preflight price, so actual fill risk is recalculated and logged.
 
 ### 1.2 ATR-based risk
 
@@ -496,44 +507,66 @@ broker renames the feed — this repository already hit that failure twice.
 
 ## 5. Capital protection
 
-Hard limits that run before anything else. Each is a refusal, never a resize.
+Phase 2 makes capital protection **enabled by default** and turns it on in every shipped
+`.set` preset. Each guard blocks entry rather than resizing a trade; the equity high-water
+stop additionally asks the execution layer to close the EA's position. No guard can guarantee
+execution through a gap, terminal disconnection or broker outage.
 
-| Guard | Rule | Default |
+| Guard | Phase 2 runtime rule | Default |
 | --- | --- | --- |
-| Daily loss | Stop new trades when realised P/L today ≤ −x% of day-start equity | 2% |
-| Weekly loss | Same, Monday to Friday | 4% |
-| Consecutive losses | Pause until the next session after N losses | 5 |
-| Equity protection | Flatten and stop below x% of the high-water mark | 12% |
-| Dynamic reduction | Risk × 0.6 at 5% drawdown, × 0.35 at 10% | section 1.5 |
-| Spread filter | Skip if spread > 3% of R | 3% |
-| Volatility filter | Skip if ATR(14) > 2.5 × SMA(ATR,200) | 2.5× |
-| Session filter | Optional: skip 00:00–01:00 server | off |
-| News | Skip ±15 min around high-impact events | off by default |
+| Daily equity loss | Block new entries when current account equity falls to the limit below the saved baseline for the active server day. Floating P/L counts; breach remains latched until next server day. | 2% |
+| Weekly equity loss | Same calculation from the saved baseline for the active broker server week; breach remains latched until next server week. | 4% |
+| Consecutive losses | Block entries after N consecutive losing closes until the next server day. The count persists across restarts. | 5 |
+| Equity protection | Latch a halt and request closure of this EA's chart-symbol/magic position after equity falls below the persisted peak by this amount. Retry close until confirmed. | 12% |
+| Spread filter | Use live ask/bid spread; block if spread is greater than this share of entry-to-stop distance. Missing tick data blocks entry while the guard is enabled. | 3% of R |
+| Volatility filter | Optional ATR(14) spike guard. When configured, missing ATR history blocks entry until data is ready. | Off (0) |
+| Dynamic reduction | Not implemented by Phase 2. | Not active |
+| Session filter | Not implemented. | Off |
+| News | Not implemented. | Off |
 
-### Pseudocode
+Daily and weekly baselines, realized trade counters, consecutive-loss count, equity peak and
+halt state are persisted in terminal Global Variables using account login, magic number and a
+short symbol hash in the key. If protection is first initialized during an active day or week,
+the baseline is the current account equity at initialization; it resets on the first tick after
+the next broker server-period boundary. Each chart-symbol/magic instance has its own baseline
+and streak counter, so this is not a central multi-symbol portfolio guard. Older unscoped keys
+are not migrated because they did not include account login and could leak state between
+accounts. The high-water halt is manually cleared; daily and weekly halts roll over at their
+next server periods.
+
+### Runtime decision order (simplified)
 
 ```
-bool AllowNewTrade(score, R, spread)
+bool AllowNewTrade(R, liveTick)
   {
-   if(DayLoss()   <= -dailyLimit  * dayStartEquity)  return false;
-   if(WeekLoss()  <= -weeklyLimit * weekStartEquity) return false;
-   if(consecLosses >= maxConsec && !NewSessionSince(lastLossTime)) return false;
-   if(equity < peakEquity * (1 - equityStop))        { CloseAll(); Halt(); return false; }
-   if(spread > spreadPctOfR * R)                     return false;
-   if(ATR(14) > volSpike * ATRAverage())             return false;
-   if(score < 60)                                    return false;
+   UpdateServerPeriodBaselinesAndEquityPeak();
+
+   if(highWaterStopBreached) { latchHalt(); requestPositionClose(); return false; }
+   if(highWaterHalt)          return false;
+   if(dailyEquityLimitHit)    { latchUntilNextServerDay(); return false; }
+   if(weeklyEquityLimitHit)   { latchUntilNextServerWeek(); return false; }
+   if(consecutiveLosses >= maxConsecutive && sameServerDayAsLastLoss) return false;
+   if(liveSpreadUnavailable || liveSpread > spreadLimitPct * R) return false;
+   if(volatilityGuardEnabled && ATRDataUnavailable) return false;
+   if(volatilityGuardEnabled && ATR(14) > spikeMultiple * ATRAverage()) return false;
    return true;
   }
 ```
 
-**News protection.** MQL5's economic calendar (`CalendarValueHistory`) is unavailable in the
-Strategy Tester, so a news filter cannot be backtested. Two consequences: build it as an
-input that is **off** during optimisation, and never compare a news-filtered live result to an
-unfiltered backtest.
+**Important difference from the older research table below:** those three-year guard results
+were measured using the previous guard behaviour. Phase 2 changes daily/weekly protection to
+equity-based sticky limits, changes spread checking to a live tick, and makes configured
+volatility-data failures block new trades. The historical results are not validation of the
+new behaviour. Re-run the guard boundary, restart, pending-order and failed-close cases in MT5
+before relying on the changes.
 
-**Daily and weekly boundaries** use server time, and the week must reset on the broker's
-Monday, not the calendar's. Persist `dayStartEquity`, `weekStartEquity` and `peakEquity` in
-`GlobalVariable`s keyed by magic so a restart cannot clear a breach.
+**News protection.** MQL5's economic calendar (`CalendarValueHistory`) is unavailable in the
+Strategy Tester, so a news filter is not part of this phase. Never compare a news-filtered live
+result to an unfiltered backtest.
+
+**Server-time boundaries** define daily and weekly resets. The week boundary is derived from
+broker server time. Persisting period-start equity and halt state prevents a terminal restart
+from silently clearing a breach.
 
 ---
 

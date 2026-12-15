@@ -1,28 +1,16 @@
 //+------------------------------------------------------------------+
 //|                                               SMC_OB_Guards.mqh  |
 //|  SPDX-License-Identifier: MIT                                    |
-//|  https://github.com/MrOwl1011/Smc_ZOB_CISD                       |
-//|  Capital protection. Step 5 of RISK_FRAMEWORK.md.                |
+//|  Persistent capital and execution protection.                    |
 //|                                                                  |
-//|  Every guard here is a refusal, never a resize: it either lets   |
-//|  a new trade through or it does not. Nothing in this file sends  |
-//|  an order. The equity stop asks for a flatten and the trade      |
-//|  engine carries it out, so SMC_OB_TradeHooks.mqh stays the only  |
-//|  place an order is sent from.                                    |
-//|                                                                  |
-//|  Every guard defaults to off, so a preset written before this    |
-//|  file existed behaves exactly as it did.                         |
-//|                                                                  |
-//|  The counters that must outlive a restart - the day and week     |
-//|  baselines, the equity peak, the losing streak and the halt      |
-//|  flag - live in GlobalVariables keyed by magic and symbol. A     |
-//|  terminal restart in the middle of a breached day must not hand  |
-//|  the EA a clean slate.                                           |
+//|  Daily and weekly limits use account equity from persisted       |
+//|  per-account/magic/symbol period baselines; floating P/L counts. |
+//|  First install captures the current equity as the active-period  |
+//|  baseline. Breaches remain latched until the next server period. |
 //+------------------------------------------------------------------+
 #ifndef SMC_OB_GUARDS_MQH
 #define SMC_OB_GUARDS_MQH
 
-//--- why a signal was refused, for the journal and the panel
 enum ENUM_GUARD_BLOCK
   {
    GUARD_OK = 0,
@@ -38,12 +26,12 @@ string SMC_GuardName(const ENUM_GUARD_BLOCK g)
   {
    switch(g)
      {
-      case GUARD_DAILY_LOSS:     return "daily loss limit";
-      case GUARD_WEEKLY_LOSS:    return "weekly loss limit";
-      case GUARD_CONSEC_LOSSES:  return "losing streak";
-      case GUARD_EQUITY_STOP:    return "equity stop";
+      case GUARD_DAILY_LOSS:     return "daily equity loss limit";
+      case GUARD_WEEKLY_LOSS:    return "weekly equity loss limit";
+      case GUARD_CONSEC_LOSSES:  return "consecutive-loss limit";
+      case GUARD_EQUITY_STOP:    return "equity high-water stop";
       case GUARD_SPREAD:         return "spread too wide";
-      case GUARD_VOLATILITY:     return "volatility spike";
+      case GUARD_VOLATILITY:     return "volatility data/limit";
      }
    return "none";
   }
@@ -51,355 +39,471 @@ string SMC_GuardName(const ENUM_GUARD_BLOCK g)
 class CSMCCapitalGuard
   {
 private:
-   //--- settings
-   bool              m_on;             // master switch: off means every guard is inert
-   double            m_dailyPct;       // stop new trades once the day is down this much, 0 = off
-   double            m_weeklyPct;      // same for the week, 0 = off
-   int               m_maxConsec;      // pause after this many losses in a row, 0 = off
-   double            m_equityStopPct;  // flatten and halt below this much off the peak, 0 = off
-   double            m_spreadPctOfR;   // refuse when spread exceeds this share of the stop, 0 = off
-   double            m_volSpikeMult;   // refuse when ATR is this many times its own average, 0 = off
-   int               m_volAvgBars;     // bars in that ATR average
+   bool              m_on;
+   double            m_dailyPct;
+   double            m_weeklyPct;
+   int               m_maxConsec;
+   double            m_equityStopPct;
+   double            m_spreadPctOfR;
+   double            m_volSpikeMult;
+   int               m_volAvgBars;
 
-   //--- state
    long              m_magic;
    bool              m_ready;
    int               m_atrHandle;
-   datetime          m_dayStart;       // server midnight of the day the baseline belongs to
-   datetime          m_weekStart;      // server midnight of that week's Monday
-   double            m_dayRealised;    // realised P/L since m_dayStart
+   datetime          m_dayStart;
+   datetime          m_weekStart;
+   double            m_dayStartEquity;
+   double            m_weekStartEquity;
+   double            m_dayRealised;
    double            m_weekRealised;
    double            m_peakEquity;
-   int               m_consec;         // losses in a row
+   int               m_consec;
    datetime          m_lastLossTime;
-   bool              m_halted;         // equity stop has fired; only a human clears it
-   bool              m_flatten;        // the engine is being asked to close everything
+   bool              m_dayHalted;
+   bool              m_weekHalted;
+   bool              m_halted;
+   bool              m_flatten;
    ENUM_GUARD_BLOCK  m_lastBlock;
    int               m_refused;
 
-   //--- persistence -------------------------------------------------
-   string            GVName(const string key) const
+   uint SymbolHash(void) const
      {
-      return StringFormat("SMC_GUARD_%I64d_%s_%s", m_magic, _Symbol, key);
-     }
-   void              Store(const string key, const double v) const
-     {
-      GlobalVariableSet(GVName(key), v);
-     }
-   double            Load(const string key, const double dflt) const
-     {
-      double v = 0.0;
-      if(GlobalVariableGet(GVName(key), v))
-         return v;
-      return dflt;
-     }
-   void              Persist(void) const
-     {
-      Store("dayStart",   (double)m_dayStart);
-      Store("weekStart",  (double)m_weekStart);
-      Store("dayPL",      m_dayRealised);
-      Store("weekPL",     m_weekRealised);
-      Store("peak",       m_peakEquity);
-      Store("consec",     (double)m_consec);
-      Store("lastLoss",   (double)m_lastLossTime);
-      Store("halted",     m_halted ? 1.0 : 0.0);
+      uint hash=2166136261;
+      for(int i=0; i<StringLen(_Symbol); i++)
+         hash=(hash^(uint)StringGetCharacter(_Symbol,i))*16777619;
+      return hash;
      }
 
-   //--- server midnight of the day t falls in
-   static datetime   DayOf(const datetime t)
+   //--- Keep the name below the 63-character terminal Global Variable limit.
+   string GVName(const string key) const
+     {
+      return StringFormat("SMCG_%I64d_%I64d_%u_%s",
+                          AccountInfoInteger(ACCOUNT_LOGIN),m_magic,SymbolHash(),key);
+     }
+
+   void Store(const string key,const double value) const
+     {
+      GlobalVariableSet(GVName(key),value);
+     }
+
+   double Load(const string key,const double fallback) const
+     {
+      double value=0.0;
+      if(GlobalVariableGet(GVName(key),value))
+         return value;
+      return fallback;
+     }
+
+   void Persist(void) const
+     {
+      Store("dayStart",(double)m_dayStart);
+      Store("weekStart",(double)m_weekStart);
+      Store("dayStartEquity",m_dayStartEquity);
+      Store("weekStartEquity",m_weekStartEquity);
+      Store("dayPL",m_dayRealised);
+      Store("weekPL",m_weekRealised);
+      Store("peak",m_peakEquity);
+      Store("consec",(double)m_consec);
+      Store("lastLoss",(double)m_lastLossTime);
+      Store("dayHalted",m_dayHalted ? 1.0 : 0.0);
+      Store("weekHalted",m_weekHalted ? 1.0 : 0.0);
+      Store("halted",m_halted ? 1.0 : 0.0);
+     }
+
+   static datetime DayOf(const datetime t)
      {
       MqlDateTime d;
-      TimeToStruct(t, d);
-      d.hour = 0; d.min = 0; d.sec = 0;
+      TimeToStruct(t,d);
+      d.hour=0;
+      d.min=0;
+      d.sec=0;
       return StructToTime(d);
      }
-   //--- Server midnight of that week's Monday. The broker's week, not the
-   //--- calendar's: a Sunday session belongs to the week about to start, not the
-   //--- one that just ended.
-   static datetime   WeekOf(const datetime t)
+
+   //--- Broker server week starts on Monday 00:00. A Sunday session belongs
+   //--- to the week about to start, so map Sunday to the following Monday.
+   static datetime WeekOf(const datetime t)
      {
       MqlDateTime d;
-      TimeToStruct(t, d);
-      int back = (d.day_of_week == 0) ? 0 : d.day_of_week - 1;
-      return DayOf(t) - back * 86400;
+      TimeToStruct(t,d);
+      int back=(d.day_of_week==0) ? -1 : d.day_of_week-1;
+      return DayOf(t)-back*86400;
+     }
+
+   void RollPeriods(const datetime now,const double equity)
+     {
+      if(m_dayStart==0 || DayOf(now)!=m_dayStart)
+        {
+         m_dayStart=DayOf(now);
+         m_dayStartEquity=equity;
+         m_dayRealised=0.0;
+         m_dayHalted=false;
+         PrintFormat("[SMC-GUARD] new server day baseline: equity %.2f",m_dayStartEquity);
+        }
+      if(m_weekStart==0 || WeekOf(now)!=m_weekStart)
+        {
+         m_weekStart=WeekOf(now);
+         m_weekStartEquity=equity;
+         m_weekRealised=0.0;
+         m_weekHalted=false;
+         PrintFormat("[SMC-GUARD] new server week baseline: equity %.2f",m_weekStartEquity);
+        }
      }
 
 public:
-                     CSMCCapitalGuard(void) : m_on(false), m_dailyPct(0.0), m_weeklyPct(0.0),
-                                              m_maxConsec(0), m_equityStopPct(0.0),
-                                              m_spreadPctOfR(0.0), m_volSpikeMult(0.0),
-                                              m_volAvgBars(200), m_magic(0), m_ready(false),
-                                              m_atrHandle(INVALID_HANDLE), m_dayStart(0), m_weekStart(0),
-                                              m_dayRealised(0.0), m_weekRealised(0.0),
-                                              m_peakEquity(0.0), m_consec(0), m_lastLossTime(0),
-                                              m_halted(false), m_flatten(false),
-                                              m_lastBlock(GUARD_OK), m_refused(0) {}
+                     CSMCCapitalGuard(void) : m_on(false),m_dailyPct(0.0),m_weeklyPct(0.0),
+                        m_maxConsec(0),m_equityStopPct(0.0),m_spreadPctOfR(0.0),
+                        m_volSpikeMult(0.0),m_volAvgBars(200),m_magic(0),m_ready(false),
+                        m_atrHandle(INVALID_HANDLE),m_dayStart(0),m_weekStart(0),
+                        m_dayStartEquity(0.0),m_weekStartEquity(0.0),
+                        m_dayRealised(0.0),m_weekRealised(0.0),m_peakEquity(0.0),
+                        m_consec(0),m_lastLossTime(0),m_dayHalted(false),m_weekHalted(false),
+                        m_halted(false),m_flatten(false),m_lastBlock(GUARD_OK),m_refused(0) {}
+
                     ~CSMCCapitalGuard(void)
      {
-      if(m_atrHandle != INVALID_HANDLE)
+      if(m_atrHandle!=INVALID_HANDLE)
          IndicatorRelease(m_atrHandle);
      }
 
-   void              Configure(const bool on, const double dailyPct, const double weeklyPct,
-                               const int maxConsec, const double equityStopPct,
-                               const double spreadPctOfR, const double volSpikeMult,
-                               const int volAvgBars, const long magic)
+   void Configure(const bool on,const double dailyPct,const double weeklyPct,
+                  const int maxConsec,const double equityStopPct,
+                  const double spreadPctOfR,const double volSpikeMult,
+                  const int volAvgBars,const long magic)
      {
-      m_on            = on;
-      m_dailyPct      = MathMax(0.0, dailyPct);
-      m_weeklyPct     = MathMax(0.0, weeklyPct);
-      m_maxConsec     = MathMax(0, maxConsec);
-      m_equityStopPct = MathMax(0.0, equityStopPct);
-      m_spreadPctOfR  = MathMax(0.0, spreadPctOfR);
-      m_volSpikeMult  = MathMax(0.0, volSpikeMult);
-      m_volAvgBars    = MathMax(20, volAvgBars);
-      m_magic         = magic;
+      m_on=on;
+      m_dailyPct=MathMax(0.0,dailyPct);
+      m_weeklyPct=MathMax(0.0,weeklyPct);
+      m_maxConsec=MathMax(0,maxConsec);
+      m_equityStopPct=MathMax(0.0,equityStopPct);
+      m_spreadPctOfR=MathMax(0.0,spreadPctOfR);
+      m_volSpikeMult=MathMax(0.0,volSpikeMult);
+      m_volAvgBars=MathMax(20,volAvgBars);
+      m_magic=magic;
+      m_refused=0;
+      m_lastBlock=GUARD_OK;
+      m_flatten=false;
 
-      if(m_volSpikeMult > 0.0 && m_atrHandle == INVALID_HANDLE)
+      if(m_atrHandle!=INVALID_HANDLE)
         {
-         m_atrHandle = iATR(_Symbol, PERIOD_CURRENT, 14);
-         if(m_atrHandle == INVALID_HANDLE)
-            Print("[SMC-GUARD] ATR unavailable: the volatility filter is inert");
+         IndicatorRelease(m_atrHandle);
+         m_atrHandle=INVALID_HANDLE;
+        }
+      if(m_volSpikeMult>0.0)
+        {
+         m_atrHandle=iATR(_Symbol,PERIOD_CURRENT,14);
+         if(m_atrHandle==INVALID_HANDLE)
+            Print("[SMC-GUARD] ATR handle unavailable; volatility guard will block new trades until data is ready");
         }
 
-      //--- pick up where a previous session left off
-      datetime now   = TimeCurrent();
-      m_dayStart     = (datetime)Load("dayStart", 0);
-      m_weekStart    = (datetime)Load("weekStart", 0);
-      m_dayRealised  = Load("dayPL", 0.0);
-      m_weekRealised = Load("weekPL", 0.0);
-      m_peakEquity   = Load("peak", 0.0);
-      m_consec       = (int)Load("consec", 0);
-      m_lastLossTime = (datetime)Load("lastLoss", 0);
-      m_halted       = (Load("halted", 0.0) > 0.5);
-      if(m_peakEquity <= 0.0)
-         m_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
-      if(m_dayStart == 0 || DayOf(now) != m_dayStart)
+      datetime now=TimeCurrent();
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      m_dayStart=(datetime)Load("dayStart",0.0);
+      m_weekStart=(datetime)Load("weekStart",0.0);
+      m_dayRealised=Load("dayPL",0.0);
+      m_weekRealised=Load("weekPL",0.0);
+      m_dayStartEquity=Load("dayStartEquity",0.0);
+      m_weekStartEquity=Load("weekStartEquity",0.0);
+      // Older builds kept realised P/L but did not save period-start equity.
+      // Reconstruct a conservative starting baseline during the one-time upgrade.
+      if(m_dayStartEquity<=0.0 && m_dayStart>0 && DayOf(now)==m_dayStart)
+         m_dayStartEquity=MathMax(0.0,equity-m_dayRealised);
+      if(m_weekStartEquity<=0.0 && m_weekStart>0 && WeekOf(now)==m_weekStart)
+         m_weekStartEquity=MathMax(0.0,equity-m_weekRealised);
+      m_peakEquity=Load("peak",0.0);
+      m_consec=(int)Load("consec",0.0);
+      m_lastLossTime=(datetime)Load("lastLoss",0.0);
+      m_dayHalted=(Load("dayHalted",0.0)>0.5);
+      m_weekHalted=(Load("weekHalted",0.0)>0.5);
+      m_halted=(Load("halted",0.0)>0.5);
+      if(equity<=0.0)
+         equity=AccountInfoDouble(ACCOUNT_BALANCE);
+      if(m_peakEquity<=0.0)
+         m_peakEquity=equity;
+
+      if(m_dayStart==0 || DayOf(now)!=m_dayStart || m_dayStartEquity<=0.0)
         {
-         m_dayStart    = DayOf(now);
-         m_dayRealised = 0.0;
+         m_dayStart=DayOf(now);
+         m_dayStartEquity=equity;
+         m_dayRealised=0.0;
+         m_dayHalted=false;
         }
-      if(m_weekStart == 0 || WeekOf(now) != m_weekStart)
+      if(m_weekStart==0 || WeekOf(now)!=m_weekStart || m_weekStartEquity<=0.0)
         {
-         m_weekStart    = WeekOf(now);
-         m_weekRealised = 0.0;
+         m_weekStart=WeekOf(now);
+         m_weekStartEquity=equity;
+         m_weekRealised=0.0;
+         m_weekHalted=false;
         }
-      m_ready = true;
+      m_ready=true;
+      m_flatten=m_halted;
       Persist();
 
       if(m_on)
-         Print("[SMC-GUARD] capital protection ON: ", Settings());
+         Print("[SMC-GUARD] capital protection ON: ",Settings()," | ",Status());
       else
          Print("[SMC-GUARD] capital protection OFF");
      }
 
-   //--- A fresh tester run must not inherit the last one's counters. The tester
-   //--- keeps GlobalVariables between runs, which would otherwise carry a halt
-   //--- from one backtest into the next and silently flatten the results.
-   void              ResetState(void)
+   //--- Strategy Tester runs are isolated from terminal Global Variables.
+   void ResetState(void)
      {
-      datetime now   = TimeCurrent();
-      m_dayStart     = DayOf(now);
-      m_weekStart    = WeekOf(now);
-      m_dayRealised  = 0.0;
-      m_weekRealised = 0.0;
-      m_peakEquity   = AccountInfoDouble(ACCOUNT_EQUITY);
-      m_consec       = 0;
-      m_lastLossTime = 0;
-      m_halted       = false;
-      m_flatten      = false;
-      m_refused      = 0;
-      m_lastBlock    = GUARD_OK;
+      datetime now=TimeCurrent();
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      m_dayStart=DayOf(now);
+      m_weekStart=WeekOf(now);
+      m_dayStartEquity=equity;
+      m_weekStartEquity=equity;
+      m_dayRealised=0.0;
+      m_weekRealised=0.0;
+      m_peakEquity=equity;
+      m_consec=0;
+      m_lastLossTime=0;
+      m_dayHalted=false;
+      m_weekHalted=false;
+      m_halted=false;
+      m_flatten=false;
+      m_refused=0;
+      m_lastBlock=GUARD_OK;
       Persist();
      }
 
-   //--- Called every tick. Rolls the day and week baselines, tracks the equity
-   //--- peak, and fires the equity stop. Returns true when it has just asked for
-   //--- a flatten, so the caller can act on it without polling.
-   bool              Update(void)
+   //--- Called on ticks and timer events. Daily/weekly triggers are sticky
+   //--- for the remainder of their period and include floating P/L.
+   bool Update(void)
      {
       if(!m_ready || !m_on)
          return false;
-      datetime now = TimeCurrent();
-      if(DayOf(now) != m_dayStart)
+      datetime now=TimeCurrent();
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
+
+      bool changed=false;
+      datetime oldDay=m_dayStart;
+      datetime oldWeek=m_weekStart;
+      RollPeriods(now,equity);
+      if(oldDay!=m_dayStart || oldWeek!=m_weekStart)
+         changed=true;
+
+      if(equity>m_peakEquity)
         {
-         m_dayStart    = DayOf(now);
-         m_dayRealised = 0.0;
+         m_peakEquity=equity;
+         changed=true;
         }
-      if(WeekOf(now) != m_weekStart)
+
+      if(!m_dayHalted && m_dailyPct>0.0 && m_dayStartEquity>0.0 &&
+         equity<=m_dayStartEquity*(1.0-m_dailyPct/100.0))
         {
-         m_weekStart    = WeekOf(now);
-         m_weekRealised = 0.0;
+         m_dayHalted=true;
+         changed=true;
+         PrintFormat("[SMC-GUARD] DAILY EQUITY LIMIT: equity %.2f breached %.2f%% from day start %.2f; no new trades until next server day",
+                     equity,m_dailyPct,m_dayStartEquity);
         }
-      double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-      if(equity > m_peakEquity)
-         m_peakEquity = equity;
-      //--- The equity stop watches equity, not realised P/L: an open trade running
-      //--- away is exactly the case it exists for.
-      if(m_equityStopPct > 0.0 && !m_halted && m_peakEquity > 0.0 &&
-         equity < m_peakEquity * (1.0 - m_equityStopPct / 100.0))
+
+      if(!m_weekHalted && m_weeklyPct>0.0 && m_weekStartEquity>0.0 &&
+         equity<=m_weekStartEquity*(1.0-m_weeklyPct/100.0))
         {
-         m_halted  = true;
-         m_flatten = true;
-         PrintFormat("[SMC-GUARD] EQUITY STOP: %.2f is %.2f%% below the peak of %.2f. "
-                     "Flattening, and no new trades until the halt is cleared.",
-                     equity, 100.0 * (m_peakEquity - equity) / m_peakEquity, m_peakEquity);
+         m_weekHalted=true;
+         changed=true;
+         PrintFormat("[SMC-GUARD] WEEKLY EQUITY LIMIT: equity %.2f breached %.2f%% from week start %.2f; no new trades until next server week",
+                     equity,m_weeklyPct,m_weekStartEquity);
+        }
+
+      if(!m_halted && m_equityStopPct>0.0 && m_peakEquity>0.0 &&
+         equity<=m_peakEquity*(1.0-m_equityStopPct/100.0))
+        {
+         m_halted=true;
+         m_flatten=true;
+         changed=true;
+         PrintFormat("[SMC-GUARD] EQUITY HIGH-WATER STOP: equity %.2f is %.2f%% below peak %.2f; closing EA position and halting new trades",
+                     equity,100.0*(m_peakEquity-equity)/m_peakEquity,m_peakEquity);
+        }
+      if(m_halted)
+         m_flatten=true;
+      if(changed)
          Persist();
-         return true;
-        }
-      return false;
+      return m_flatten;
      }
 
-   //--- The engine reports every closed trade here, so the streak and the day and
-   //--- week totals are built from realised money only.
-   void              OnTradeClosed(const double profit)
+   void OnTradeClosed(const double profit)
      {
       if(!m_ready)
          return;
-      m_dayRealised  += profit;
-      m_weekRealised += profit;
-      if(profit < 0.0)
+      m_dayRealised+=profit;
+      m_weekRealised+=profit;
+      if(profit<0.0)
         {
          m_consec++;
-         m_lastLossTime = TimeCurrent();
-         if(m_on && m_maxConsec > 0 && m_consec >= m_maxConsec)
-            PrintFormat("[SMC-GUARD] %d losses in a row: paused until the next session", m_consec);
+         m_lastLossTime=TimeCurrent();
+         if(m_on && m_maxConsec>0 && m_consec>=m_maxConsec)
+            PrintFormat("[SMC-GUARD] %d consecutive losses reached; no new trades until the next server day",
+                        m_consec);
         }
       else
-         m_consec = 0;
+         m_consec=0; // a profitable or breakeven close ends the losing sequence
       Persist();
      }
 
-   //--- A losing streak is forgiven by a new day, which is what "the next session"
-   //--- means for an EA that trades one symbol around the clock.
-   bool              NewSessionSinceLastLoss(void) const
+   bool NewSessionSinceLastLoss(void) const
      {
-      if(m_lastLossTime == 0)
+      if(m_lastLossTime==0)
          return true;
-      return (DayOf(TimeCurrent()) > DayOf(m_lastLossTime));
+      return DayOf(TimeCurrent())>DayOf(m_lastLossTime);
      }
 
-   bool              SpreadTooWide(const double riskPrice) const
+   bool SpreadTooWide(const double riskPrice) const
      {
-      if(m_spreadPctOfR <= 0.0 || riskPrice <= 0.0)
+      if(m_spreadPctOfR<=0.0)
          return false;
-      double point  = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-      double spread = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * point;
-      if(spread <= 0.0)
-         return false;
-      return (spread > m_spreadPctOfR / 100.0 * riskPrice);
+      if(riskPrice<=0.0)
+         return true;
+      MqlTick tick;
+      if(!SymbolInfoTick(_Symbol,tick) || tick.ask<=0.0 || tick.bid<=0.0)
+         return true; // fail closed when an enabled spread guard cannot read a tick
+      double spread=tick.ask-tick.bid;
+      return (spread>m_spreadPctOfR/100.0*riskPrice);
      }
 
-   bool              VolatilitySpike(void) const
+   bool VolatilitySpike(void) const
      {
-      if(m_volSpikeMult <= 0.0 || m_atrHandle == INVALID_HANDLE)
+      if(m_volSpikeMult<=0.0)
          return false;
-      int need = m_volAvgBars;
-      double a[];
-      if(CopyBuffer(m_atrHandle, 0, 0, need, a) < need)
-         return false;                            // not enough history yet: do not block
-      double sum = 0.0;
-      for(int i = 0; i < need; i++)
-         sum += a[i];
-      double avg = sum / need;
-      if(avg <= 0.0)
-         return false;
-      return (a[need - 1] > m_volSpikeMult * avg);
+      if(m_atrHandle==INVALID_HANDLE)
+         return true;
+      double atr[];
+      ArraySetAsSeries(atr,true);
+      int need=m_volAvgBars;
+      if(CopyBuffer(m_atrHandle,0,0,need,atr)<need)
+         return true; // enabled guard blocks until enough ATR history exists
+
+      double sum=0.0;
+      for(int i=1; i<need; i++)
+         sum+=atr[i];
+      double average=sum/(need-1);
+      if(average<=0.0 || atr[0]<=0.0)
+         return true;
+      return (atr[0]>m_volSpikeMult*average);
      }
 
-   //--- Is this signal allowed through? riskPrice is the entry-to-stop distance in
-   //--- price, which is what the spread guard measures itself against.
-   bool              AllowNewTrade(const double riskPrice)
+   bool AllowNewTrade(const double riskPrice)
      {
-      m_lastBlock = GUARD_OK;
+      Update();
+      m_lastBlock=GUARD_OK;
       if(!m_ready || !m_on)
          return true;
 
       if(m_halted)
-         m_lastBlock = GUARD_EQUITY_STOP;
-      else
-        {
-         //--- The baselines are reconstructed from current equity rather than
-         //--- stored, so a deposit or withdrawal mid-day cannot be mistaken for
-         //--- a loss.
-         double equity   = AccountInfoDouble(ACCOUNT_EQUITY);
-         double dayBase  = equity - m_dayRealised;
-         double weekBase = equity - m_weekRealised;
-         if(m_dailyPct > 0.0 && dayBase > 0.0 &&
-            m_dayRealised <= -m_dailyPct / 100.0 * dayBase)
-            m_lastBlock = GUARD_DAILY_LOSS;
-         else if(m_weeklyPct > 0.0 && weekBase > 0.0 &&
-                 m_weekRealised <= -m_weeklyPct / 100.0 * weekBase)
-            m_lastBlock = GUARD_WEEKLY_LOSS;
-         else if(m_maxConsec > 0 && m_consec >= m_maxConsec && !NewSessionSinceLastLoss())
-            m_lastBlock = GUARD_CONSEC_LOSSES;
-         else if(SpreadTooWide(riskPrice))
-            m_lastBlock = GUARD_SPREAD;
-         else if(VolatilitySpike())
-            m_lastBlock = GUARD_VOLATILITY;
-        }
+         m_lastBlock=GUARD_EQUITY_STOP;
+      else if(m_dayHalted)
+         m_lastBlock=GUARD_DAILY_LOSS;
+      else if(m_weekHalted)
+         m_lastBlock=GUARD_WEEKLY_LOSS;
+      else if(m_maxConsec>0 && m_consec>=m_maxConsec && !NewSessionSinceLastLoss())
+         m_lastBlock=GUARD_CONSEC_LOSSES;
+      else if(SpreadTooWide(riskPrice))
+         m_lastBlock=GUARD_SPREAD;
+      else if(VolatilitySpike())
+         m_lastBlock=GUARD_VOLATILITY;
 
-      if(m_lastBlock == GUARD_OK)
+      if(m_lastBlock==GUARD_OK)
          return true;
       m_refused++;
-      Print("[SMC-GUARD] refused: ", SMC_GuardName(m_lastBlock));
+      Print("[SMC-GUARD] refused: ",SMC_GuardName(m_lastBlock));
       return false;
      }
 
-   //--- the equity stop asks, the trade engine closes
-   bool              FlattenRequested(void) const { return m_flatten; }
-   void              ClearFlatten(void)           { m_flatten = false; }
+   bool FlattenRequested(void) const { return m_flatten; }
+   void ClearFlatten(void) { m_flatten=false; }
 
-   bool              Enabled(void) const      { return m_on; }
-   bool              Halted(void) const       { return m_halted; }
-   int               Refused(void) const      { return m_refused; }
-   int               ConsecLosses(void) const  { return m_consec; }
-   double            DayPL(void) const         { return m_dayRealised; }
-   double            WeekPL(void) const        { return m_weekRealised; }
-   ENUM_GUARD_BLOCK  LastBlock(void) const     { return m_lastBlock; }
+   bool Enabled(void) const { return m_on; }
+   bool Halted(void) const { return m_halted; }
+   int Refused(void) const { return m_refused; }
+   int ConsecLosses(void) const { return m_consec; }
+   double DayPL(void) const { return m_dayRealised; }
+   double WeekPL(void) const { return m_weekRealised; }
+   ENUM_GUARD_BLOCK LastBlock(void) const { return m_lastBlock; }
 
-   void              SetEnabled(const bool on)
+   void SetEnabled(const bool on)
      {
-      if(on != m_on)
-         Print("[SMC-GUARD] capital protection ", on ? "ON" : "OFF");
-      m_on = on;
-     }
-
-   //--- A halt is deliberately sticky: it survives restarts, and clearing it is a
-   //--- decision a person makes, from the panel or by reloading with the guard off.
-   void              ClearHalt(void)
-     {
-      if(!m_halted)
-         return;
-      m_halted     = false;
-      m_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
-      Print("[SMC-GUARD] halt cleared by hand; the equity peak is reset to the current equity");
+      if(on!=m_on)
+         Print("[SMC-GUARD] capital protection ",on ? "ON" : "OFF");
+      m_on=on;
       Persist();
      }
 
-   string            Settings(void) const
+   // Manual period re-arm: only the selected period is rebased. The configured
+   // percentage limit and the independent high-water stop are never changed.
+   bool ResetDailyLossLock(void)
      {
-      string s = "";
-      if(m_dailyPct > 0.0)      s += StringFormat("day -%.1f%% ", m_dailyPct);
-      if(m_weeklyPct > 0.0)     s += StringFormat("week -%.1f%% ", m_weeklyPct);
-      if(m_maxConsec > 0)       s += StringFormat("streak %d ", m_maxConsec);
-      if(m_equityStopPct > 0.0) s += StringFormat("equity -%.1f%% ", m_equityStopPct);
-      if(m_spreadPctOfR > 0.0)  s += StringFormat("spread %.1f%% of R ", m_spreadPctOfR);
-      if(m_volSpikeMult > 0.0)  s += StringFormat("vol %.1fx ", m_volSpikeMult);
-      if(StringLen(s) == 0)
-         s = "nothing armed";
+      if(!m_ready || !m_on || m_halted)
+         return false;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
+      m_dayStart=DayOf(TimeCurrent());
+      m_dayStartEquity=equity;
+      m_dayRealised=0.0;
+      m_dayHalted=false;
+      Persist();
+      PrintFormat("[SMC-GUARD][MANUAL RESET] daily lock reset at %s; equity baseline %.2f; configured daily limit %.2f%% unchanged",
+                  TimeToString(TimeCurrent(),TIME_DATE|TIME_SECONDS),equity,m_dailyPct);
+      return true;
+     }
+
+   bool ResetWeeklyLossLock(void)
+     {
+      if(!m_ready || !m_on || m_halted)
+         return false;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
+      m_weekStart=WeekOf(TimeCurrent());
+      m_weekStartEquity=equity;
+      m_weekRealised=0.0;
+      m_weekHalted=false;
+      Persist();
+      PrintFormat("[SMC-GUARD][MANUAL RESET] weekly lock reset at %s; equity baseline %.2f; configured weekly limit %.2f%% unchanged",
+                  TimeToString(TimeCurrent(),TIME_DATE|TIME_SECONDS),equity,m_weeklyPct);
+      return true;
+     }
+
+   void ClearHalt(void)
+     {
+      if(!m_halted)
+         return;
+      m_halted=false;
+      m_flatten=false;
+      m_peakEquity=AccountInfoDouble(ACCOUNT_EQUITY);
+      Print("[SMC-GUARD] high-water halt cleared manually; peak reset to current equity");
+      Persist();
+     }
+
+   string Settings(void) const
+     {
+      string s="";
+      if(m_dailyPct>0.0)      s+=StringFormat("daily %.1f%% ",m_dailyPct);
+      if(m_weeklyPct>0.0)     s+=StringFormat("weekly %.1f%% ",m_weeklyPct);
+      if(m_maxConsec>0)       s+=StringFormat("streak %d ",m_maxConsec);
+      if(m_equityStopPct>0.0) s+=StringFormat("equity %.1f%% ",m_equityStopPct);
+      if(m_spreadPctOfR>0.0)  s+=StringFormat("spread %.1f%%R ",m_spreadPctOfR);
+      if(m_volSpikeMult>0.0)  s+=StringFormat("vol %.1fx ",m_volSpikeMult);
+      if(StringLen(s)==0)
+         s="no limits configured";
       return s;
      }
 
-   //--- one line for the panel
-   string            Status(void) const
+   string Status(void) const
      {
       if(!m_on)
-         return "guards OFF";
+         return "CAPITAL PROTECTION OFF";
       if(m_halted)
-         return "HALTED by the equity stop";
-      return StringFormat("guards ON | day %.2f week %.2f | streak %d | %d refused",
-                          m_dayRealised, m_weekRealised, m_consec, m_refused);
+         return StringFormat("CAPITAL PROTECTION HALTED | equity stop %.1f%%",m_equityStopPct);
+      return StringFormat("CAPITAL PROTECTION ON | day %.1f%% %s | week %.1f%% %s | losses %d/%d | equity %.1f%% | spread %.1f%%R | refused %d",
+                          m_dailyPct,m_dayHalted ? "BLOCKED" : "ready",
+                          m_weeklyPct,m_weekHalted ? "BLOCKED" : "ready",
+                          m_consec,m_maxConsec,m_equityStopPct,m_spreadPctOfR,m_refused);
      }
   };
 

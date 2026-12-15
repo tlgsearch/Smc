@@ -1,44 +1,14 @@
 //+------------------------------------------------------------------+
 //|                                            SMC_OB_TradeHooks.mqh |
 //|  SPDX-License-Identifier: MIT                                    |
-//|  https://github.com/MrOwl1011/Smc_ZOB_CISD                       |
-//|  Trade execution layer.                                          |
+//|  Trade execution and risk sizing layer.                          |
 //|                                                                  |
-//|  Detection never calls into the broker. This layer only receives |
-//|  detector / connection events and, when trading is switched on,  |
-//|  places ONE market order per confirmed HTF OB + LTF CISD setup:  |
+//|  Risk sizing is calculated from account-currency stop loss using |
+//|  OrderCalcProfit(). Every volume is rounded DOWN to the broker's |
+//|  volume step. Calculation or margin uncertainty fails closed.   |
 //|                                                                  |
-//|    entry : market, at the CISD confirmation                      |
-//|    stop  : the far side of the Order Block (below a bull block,  |
-//|            above a bear block)                                   |
-//|    target: reward:risk multiple of the stop distance (def 1:1)   |
-//|    size  : fixed lots, or a percent of equity risked on the stop |
-//|                                                                  |
-//|  Only one position at a time, and only on live events - history  |
-//|  scan events are ignored.                                        |
-//|                                                                  |
-//|  Opposite Block Exit (optional): while a position is open, a new |
-//|  Order Block / ZOrder Block against it that price then retests   |
-//|  closes the position - the market built and respected structure  |
-//|  in the other direction.                                         |
-//|                                                                  |
-//|  Break even (optional): once the position is a set number of     |
-//|  points in profit, the stop moves to the entry price, once.      |
-//|                                                                  |
-//|  Entry alert (optional): announces entry, stop and target at the |
-//|  moment a setup confirms. It works whether or not execution is on, |
-//|  so the EA can be used purely as a signal tool.                  |
-//|                                                                  |
-//|  Capital protection (optional): a CSMCCapitalGuard, when attached, |
-//|  can refuse a new trade - daily or weekly loss reached, a losing |
-//|  streak, the equity stop, too wide a spread, a volatility spike. |
-//|  It refuses only execution: the entry alert still fires, so the  |
-//|  EA keeps telling you what it saw while it is standing down.     |
-//|                                                                  |
-//|  Ride the trend (optional): no fixed target at all. The position |
-//|  is held until price reaches the nearest live Order Block facing |
-//|  the other way, which becomes a moving take profit. While this is |
-//|  on, the reward:risk multiple is not used.                        |
+//|  A CTrade request is counted as a trade only after the server    |
+//|  reports DONE / DONE_PARTIAL with a confirmed deal and volume.   |
 //+------------------------------------------------------------------+
 #ifndef SMC_OB_TRADEHOOKS_MQH
 #define SMC_OB_TRADEHOOKS_MQH
@@ -52,628 +22,1068 @@ class CSMCTradeEngine
 private:
    CTrade            m_trade;
    bool              m_enabled;
-   bool              m_oppExit;       // close on a retested opposite block
-   double            m_rr;            // take profit as a multiple of risk
-   bool              m_ride;          // hold to the nearest opposite block instead of a fixed target
-   bool              m_alerts;        // announce every entry signal, with or without execution
-   CSMCCapitalGuard *m_guard;        // capital protection, or NULL when none is attached
-   bool              m_riskPct;       // size from a percent of equity instead of fixed lots
-   double            m_riskPercent;   // percent of equity risked per trade when m_riskPct is on
-   bool              m_beEnabled;     // move the stop to entry once in profit
-   int               m_bePoints;      // profit in points that arms it
+   bool              m_oppExit;
+   double            m_rr;
+   bool              m_ride;
+   bool              m_alerts;
+   CSMCCapitalGuard *m_guard;
+   bool              m_riskPct;
+   double            m_riskPercent;
+   bool              m_beEnabled;
+   int               m_bePoints;
    double            m_lots;
    long              m_magic;
-   ENUM_TIMEFRAMES   m_obTF;          // for the alert text only
+   ENUM_TIMEFRAMES   m_obTF;
    bool              m_ready;
-   bool              m_warned;        // "trading not allowed" logged once
-   int               m_sent;          // orders accepted by the server
-   int               m_closed;        // positions closed by the opposite block exit
-   int               m_beMoved;       // stops moved to break even
-   int               m_rideExits;     // positions closed at an opposite block
-   int               m_alerted;       // entry alerts raised
-   //--- the open trade, kept so its outcome can be recorded against its score
-   long              m_openPosId;     // position identifier, 0 when flat
+   bool              m_warned;
+   int               m_sent;
+   int               m_closed;
+   int               m_beMoved;
+   int               m_rideExits;
+   int               m_alerted;
+
+   //--- one tracked position, keyed by POSITION_IDENTIFIER (not ticket)
+   long              m_openPosId;
    long              m_openObId;
    double            m_openScore;
-   double            m_openRiskMoney; // money risked at entry, the denominator of R
+   double            m_openRiskMoney;
    datetime          m_openTime;
-   string            m_resultFile;    // where closed trades are written
-   int               m_resultHandle;  // kept open: reopening per row is far too slow
-   int               m_skipped;       // signals skipped (open position, invalid stop, rejected)
-   string            m_last;          // last action, for the panel status line
+   string            m_resultFile;
+   int               m_resultHandle;
+   int               m_skipped;
+   string            m_last;
+   ulong             m_pendingOrder;
+   long              m_pendingObId;
+   double            m_pendingScore;
+   int               m_pendingDir;
+   double            m_pendingStop;
 
-   //--- the open position of this EA, if any
-   bool              FindPosition(ulong &ticket, int &dir, datetime &opened) const
+   //--- Find the open position owned by this EA on this chart symbol.
+   bool FindPosition(ulong &ticket,int &dir,datetime &opened) const
      {
-      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      for(int i=PositionsTotal()-1; i>=0; i--)
         {
-         ulong t = PositionGetTicket(i);
-         if(t == 0)
+         ulong t=PositionGetTicket(i);
+         if(t==0)
             continue;
-         if(PositionGetString(POSITION_SYMBOL) != _Symbol || PositionGetInteger(POSITION_MAGIC) != m_magic)
+         if(PositionGetString(POSITION_SYMBOL)!=_Symbol ||
+            PositionGetInteger(POSITION_MAGIC)!=m_magic)
             continue;
-         ticket = t;
-         dir    = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? SMC_DIR_BULL : SMC_DIR_BEAR;
-         opened = (datetime)PositionGetInteger(POSITION_TIME);
+         ticket=t;
+         dir=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY) ? SMC_DIR_BULL : SMC_DIR_BEAR;
+         opened=(datetime)PositionGetInteger(POSITION_TIME);
          return true;
         }
       return false;
      }
 
-   //--- one position per symbol + magic
-   bool              HasPosition(void) const
+   bool PositionIdentifierIsOpen(const long identifier) const
      {
-      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(identifier<=0)
+         return false;
+      for(int i=PositionsTotal()-1; i>=0; i--)
         {
-         ulong ticket = PositionGetTicket(i);
-         if(ticket == 0)
+         ulong ticket=PositionGetTicket(i);
+         if(ticket==0)
             continue;
-         if(PositionGetString(POSITION_SYMBOL) == _Symbol &&
-            PositionGetInteger(POSITION_MAGIC) == m_magic)
+         if(PositionGetString(POSITION_SYMBOL)==_Symbol &&
+            PositionGetInteger(POSITION_MAGIC)==m_magic &&
+            PositionGetInteger(POSITION_IDENTIFIER)==identifier)
             return true;
         }
       return false;
      }
 
-   //--- Lots that put exactly riskMoney at risk over a stop of riskPrice.
-   //--- Falls back to the fixed lot size when the symbol does not report what a
-   //--- point is worth, so a broken quote can never silently size up.
-   double            LotsForRisk(const double riskPrice, double &riskMoneyOut) const
+   //--- Treat active orders as exposure too, so a PLACED-but-not-filled
+   //--- market request cannot be duplicated by the next signal.
+   bool HasPosition(void) const
      {
-      riskMoneyOut = 0.0;
-      if(riskPrice <= 0.0)
-         return m_lots;
-      double point    = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-      double tickVal  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
-      double tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-      if(point <= 0.0 || tickVal <= 0.0 || tickSize <= 0.0)
+      for(int i=PositionsTotal()-1; i>=0; i--)
         {
-         Print("[SMC-TRADE] risk sizing unavailable for ", _Symbol, ": using the fixed lot size");
-         return m_lots;
+         ulong ticket=PositionGetTicket(i);
+         if(ticket==0)
+            continue;
+         if(PositionGetString(POSITION_SYMBOL)==_Symbol &&
+            PositionGetInteger(POSITION_MAGIC)==m_magic)
+            return true;
         }
-      double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-      if(equity <= 0.0)
-         return m_lots;
-      double riskMoney       = equity * m_riskPercent / 100.0;
-      double valuePerPointLot = tickVal * (point / tickSize);     // account currency per point per 1.00 lot
-      double riskPoints       = riskPrice / point;
-      if(valuePerPointLot <= 0.0 || riskPoints <= 0.0)
-         return m_lots;
-      riskMoneyOut = riskMoney;
-      return riskMoney / (riskPoints * valuePerPointLot);
+      for(int j=OrdersTotal()-1; j>=0; j--)
+        {
+         ulong order=OrderGetTicket(j);
+         if(order==0)
+            continue;
+         if(OrderGetString(ORDER_SYMBOL)==_Symbol &&
+            OrderGetInteger(ORDER_MAGIC)==m_magic)
+            return true;
+        }
+      return false;
      }
 
-   //--- Shrink a size that the account cannot margin, rather than letting the
-   //--- order be rejected.
-   double            FitMargin(const double lots, const int dir) const
+   int VolumeDigits(const double step) const
      {
-      double v = lots;
-      double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-      if(step <= 0.0)
-         step = 0.01;
-      double free = AccountInfoDouble(ACCOUNT_MARGIN_FREE) * 0.9;   // keep a tenth spare
-      double price = (dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
-                                           : SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      ENUM_ORDER_TYPE ot = (dir == SMC_DIR_BULL) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      double need = 0.0;
-      for(int guard = 0; guard < 50; guard++)
-        {
-         if(!OrderCalcMargin(ot, _Symbol, v, price, need))
-            return v;                                   // cannot tell: leave it to the server
-         if(need <= free || v <= step)
-            return v;
-         v = NormalizeDouble(v - step, 2);
-        }
+      for(int d=0; d<=8; d++)
+         if(MathAbs(step-NormalizeDouble(step,d))<1e-10)
+            return d;
+      return 8;
+     }
+
+   //--- Strictly round DOWN. Never lift a calculated size to broker minimum.
+   double NormLotsDown(const double lots) const
+     {
+      double mn=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double mx=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
+      double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+      if(!MathIsValidNumber(lots) || lots<=0.0 ||
+         mn<=0.0 || mx<mn || step<=0.0)
+         return 0.0;
+
+      if(lots<mn-1e-9)
+         return 0.0;
+      double capped=MathMin(lots,mx);
+      // Anchor the step grid at the broker's minimum volume so non-0.01
+      // minimum/step combinations remain valid without ever rounding up.
+      double units=MathFloor((capped-mn)/step+1e-10);
+      double v=NormalizeDouble(mn+units*step,VolumeDigits(step));
+      if(v<mn-1e-9 || v>mx+1e-9 || v>lots+1e-9)
+         return 0.0;
       return v;
      }
 
-   double            NormLots(const double lots) const
+   ENUM_ORDER_TYPE OrderTypeForDir(const int dir) const
      {
-      double mn   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-      double mx   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-      double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-      if(step <= 0.0)
-         step = 0.01;
-      double v = MathFloor(lots / step + 0.5) * step;
-      if(mn > 0.0)
-         v = MathMax(mn, v);
-      if(mx > 0.0)
-         v = MathMin(mx, v);
-      return NormalizeDouble(v, 2);
+      return (dir==SMC_DIR_BULL) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
      }
 
-public:
-                     CSMCTradeEngine(void) : m_enabled(false), m_oppExit(false), m_rr(1.0), m_ride(false), m_alerts(true), m_guard(NULL), m_riskPct(false), m_riskPercent(0.5),
-                                             m_beEnabled(false), m_bePoints(100), m_lots(0.01), m_obTF(PERIOD_CURRENT), m_magic(0), m_ready(false),
-                                             m_warned(false), m_sent(0), m_closed(0), m_beMoved(0), m_rideExits(0), m_alerted(0),
-                                             m_openPosId(0), m_openObId(0), m_openScore(0.0),
-                                             m_openRiskMoney(0.0), m_openTime(0), m_resultHandle(INVALID_HANDLE),
-                                             m_skipped(0), m_last("") {}
-
-   //--- called once from OnInit
-   void              Init(const bool enabled, const double lots, const long magic, const int slippage,
-                           const double rr, const bool beEnabled, const int bePoints,
-                           const bool ride, const bool alerts, const bool riskPct, const double riskPercent)
+   //--- Money lost if this volume opens at entry and closes at the SL.
+   //--- OrderCalcProfit returns the estimate in the account deposit currency.
+   bool LossAtStop(const int dir,const double volume,const double entry,
+                   const double stop,double &lossMoney) const
      {
-      m_enabled = enabled;
-      m_lots    = (lots > 0.0 ? lots : 0.01);
-      m_rr        = (rr > 0.0 ? rr : 1.0);
-      m_beEnabled = beEnabled;
-      m_bePoints  = (bePoints > 0 ? bePoints : 100);
-      m_ride      = ride;
-      m_alerts    = alerts;
-      m_riskPct     = riskPct;
-      m_riskPercent = (riskPercent > 0.0 ? riskPercent : 0.5);
-      m_magic   = magic;
-      m_trade.SetExpertMagicNumber((ulong)magic);
-      m_trade.SetDeviationInPoints((ulong)MathMax(0, slippage));
-      m_trade.SetTypeFillingBySymbol(_Symbol);
-      m_trade.LogLevel(LOG_LEVEL_ERRORS);
-      m_ready = true;
-      m_sent = 0;
-      m_closed = 0;
-      m_beMoved = 0;
-      m_rideExits = 0;
-      m_alerted = 0;
-      m_skipped = 0;
-      m_last = "";
-     }
-
-   void              SetEnabled(const bool on) { if(on != m_enabled) { m_enabled = on; Print("[SMC-TRADE] execution ", on ? "ON" : "OFF"); } }
-   void              SetLots(const double lots) { if(lots > 0.0) m_lots = lots; }
-   void              SetOBTimeframe(const ENUM_TIMEFRAMES tf) { m_obTF = tf; }
-   void              SetTargetRR(const double rr) { if(rr > 0.0) m_rr = rr; }
-   void              SetBreakEven(const bool on, const int points)
-     {
-      if(on != m_beEnabled)
-         Print("[SMC-TRADE] break even ", on ? "ON" : "OFF");
-      m_beEnabled = on;
-      if(points > 0)
-         m_bePoints = points;
-     }
-   void              SetRideTrend(const bool on)
-     {
-      if(on != m_ride)
-         Print("[SMC-TRADE] ride the trend ", on ? "ON (no fixed target)" : "OFF");
-      m_ride = on;
-     }
-   void              AttachGuard(CSMCCapitalGuard *g) { m_guard = g; }
-
-   void              SetRiskPercent(const bool on, const double pct)
-     {
-      if(on != m_riskPct)
-         Print("[SMC-TRADE] position sizing: ", on ? "percent of equity" : "fixed lots");
-      m_riskPct = on;
-      if(pct > 0.0)
-         m_riskPercent = pct;
-     }
-   bool              RiskPercentMode(void) const { return m_riskPct; }
-   double            RiskPercent(void) const { return m_riskPercent; }
-
-   void              SetResultFile(const string f) { m_resultFile = f; }
-   void              CloseResultFile(void)
-     {
-      if(m_resultHandle != INVALID_HANDLE)
+      lossMoney=0.0;
+      if(volume<=0.0 || entry<=0.0 || stop<=0.0)
+         return false;
+      double profit=0.0;
+      ResetLastError();
+      if(!OrderCalcProfit(OrderTypeForDir(dir),_Symbol,volume,entry,stop,profit))
         {
-         FileClose(m_resultHandle);
-         m_resultHandle = INVALID_HANDLE;
+         PrintFormat("[SMC-TRADE] OrderCalcProfit failed for %s (error %d); refusing entry",
+                     _Symbol,GetLastError());
+         return false;
         }
-     }
-
-   void              SetAlerts(const bool on)
-     {
-      if(on != m_alerts)
-         Print("[SMC-TRADE] entry alerts ", on ? "ON" : "OFF");
-      m_alerts = on;
-     }
-   bool              Alerts(void) const { return m_alerts; }
-   int               Alerted(void) const { return m_alerted; }
-   bool              RideTrend(void) const { return m_ride; }
-   int               RideExits(void) const { return m_rideExits; }
-   double            TargetRR(void) const { return m_rr; }
-   bool              BreakEven(void) const { return m_beEnabled; }
-   int               BreakEvenPoints(void) const { return m_bePoints; }
-   int               BreakEvenMoved(void) const { return m_beMoved; }
-   void              SetOppositeExit(const bool on) { if(on != m_oppExit) { m_oppExit = on; Print("[SMC-TRADE] opposite block exit ", on ? "ON" : "OFF"); } }
-   bool              OppositeExit(void) const { return m_oppExit; }
-   int               Closed(void) const { return m_closed; }
-   bool              IsEnabled(void) const { return m_enabled; }
-   double            Lots(void) const { return m_lots; }
-   int               Sent(void) const { return m_sent; }
-   int               Skipped(void) const { return m_skipped; }
-   string            LastAction(void) const { return m_last; }
-   string            StatusText(void) const
-     {
-      return StringFormat("trading %s | %s | %s | break even %s (%d pts) | opposite exit %s | "
-                          "alerts %s | sent %d | closed %d | be %d | ride exits %d | skipped %d%s",
-                          m_enabled ? "ON" : "OFF",
-                          m_riskPct ? StringFormat("risk %.2f%%", m_riskPercent) : StringFormat("lots %.2f", m_lots),
-                          m_ride ? "ride the trend" : StringFormat("1:%.2f", m_rr),
-                          m_alerts ? "ON" : "OFF",
-                          m_beEnabled ? "ON" : "OFF", m_bePoints, m_oppExit ? "ON" : "OFF",
-                          m_sent, m_closed, m_beMoved, m_rideExits, m_skipped,
-                          m_last == "" ? "" : " | " + m_last);
-     }
-
-   //--- Announce a confirmed setup with its levels. Raised at the moment the
-   //--- trade would open, whether or not execution is switched on.
-   void              EntryAlert(const int dir, const double entry, const double sl, const double tp,
-                                const long obId, const bool traded)
-     {
-      int digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-      string side = (dir == SMC_DIR_BULL) ? "BUY" : "SELL";
-      string target = (tp > 0.0) ? StringFormat("TP %.*f", digits, tp) : "TP at the opposite block";
-      string text = StringFormat("%s %s  %s  entry %.*f  SL %.*f  %s  (OB #%I64d)%s",
-                                 _Symbol, SMC_TFText(m_obTF), side,
-                                 digits, entry, digits, sl, target, obId,
-                                 traded ? "" : " [signal only]");
-      m_alerted++;
-      Alert(text);
-      Print("[SMC-TRADE][ALERT] ", text);
-     }
-
-   //--- A confirmed HTF OB + LTF CISD setup: enter at market, stop on the far
-   //--- side of the Order Block, target the same distance (1:1).
-   bool              OnSignal(const int dir, const double obTop, const double obBottom,
-                              const long obId, const long cisdId, const double score = 0.0)
-     {
-      if(!m_ready || (!m_enabled && !m_alerts))
-         return false;                            // nothing to do: no orders, no alerts
-      if(obTop <= obBottom)
-         return false;
-
-      int    digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-      double point  = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-      double stops  = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
-      double ask    = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-      double bid    = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      if(ask <= 0.0 || bid <= 0.0)
-         return false;
-
-      double entry, sl, tp, risk;
-      if(dir == SMC_DIR_BULL)
+      if(!MathIsValidNumber(profit) || profit>=0.0)
         {
-         entry = ask;
-         sl    = obBottom;                       // other side of the block
-         risk  = entry - sl;
-         tp    = m_ride ? 0.0 : entry + risk * m_rr;   // riding: the opposite block is the target
+         PrintFormat("[SMC-TRADE] stop-loss calculation did not produce a loss (%.2f); refusing entry",profit);
+         return false;
+        }
+      lossMoney=-profit;
+      return (lossMoney>0.0);
+     }
+
+   //--- Equity-percent sizing. Any failed calculation returns false; fixed-lot
+   //--- sizing is never used as a fallback when risk-percent mode is enabled.
+   bool LotsForRisk(const int dir,const double entry,const double stop,
+                    double &lotsOut,double &riskBudgetOut,double &riskLossOut) const
+     {
+      lotsOut=0.0;
+      riskBudgetOut=0.0;
+      riskLossOut=0.0;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0 || m_riskPercent<=0.0 || m_riskPercent>10.0)
+        {
+         Print("[SMC-TRADE] invalid equity or risk percentage; refusing risk-sized entry");
+         return false;
+        }
+
+      riskBudgetOut=equity*m_riskPercent/100.0;
+      double referenceVolume=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double referenceLoss=0.0;
+      if(referenceVolume<=0.0 ||
+         !LossAtStop(dir,referenceVolume,entry,stop,referenceLoss))
+         return false;
+      // Normalize a valid minimum-volume calculation to a one-lot loss.
+      // This also works where the symbol's maximum permitted volume is below 1.0 lot.
+      double oneLotLoss=referenceLoss/referenceVolume;
+      if(!MathIsValidNumber(oneLotLoss) || oneLotLoss<=0.0)
+         return false;
+
+      double rawLots=riskBudgetOut/oneLotLoss;
+      lotsOut=NormLotsDown(rawLots);
+      if(lotsOut<=0.0)
+        {
+         PrintFormat("[SMC-TRADE] risk budget %.2f is below the broker minimum lot for %s; no trade",
+                     riskBudgetOut,_Symbol);
+         return false;
+        }
+
+      if(!LossAtStop(dir,lotsOut,entry,stop,riskLossOut))
+         return false;
+      if(riskLossOut>riskBudgetOut+MathMax(0.01,riskBudgetOut*0.000001))
+        {
+         PrintFormat("[SMC-TRADE] rounded volume would exceed risk budget (%.2f > %.2f); refusing entry",
+                     riskLossOut,riskBudgetOut);
+         lotsOut=0.0;
+         return false;
+        }
+      return true;
+     }
+
+   //--- Preflight margin. OrderCalcMargin failure is a hard refusal, never
+   //--- permission to send an order whose margin requirement is unknown.
+   bool FitMargin(const double requested,const int dir,const double price,double &fitted) const
+     {
+      fitted=0.0;
+      double v=NormLotsDown(requested);
+      double mn=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+      double free=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+      if(v<=0.0 || mn<=0.0 || step<=0.0 || price<=0.0 || free<=0.0)
+        {
+         Print("[SMC-TRADE] margin preflight has invalid volume, price or free margin; refusing entry");
+         return false;
+        }
+
+      ENUM_ORDER_TYPE ot=OrderTypeForDir(dir);
+      double allowed=free*0.90; // retain a 10% free-margin reserve
+      int digits=VolumeDigits(step);
+      long maxUnits=(long)MathFloor((v-mn)/step+1e-10);
+      if(maxUnits<0)
+         return false;
+
+      // Confirm minimum-volume margin first. If this cannot fit, no larger
+      // volume can fit under the same symbol/account margin model.
+      double minMargin=0.0;
+      ResetLastError();
+      if(!OrderCalcMargin(ot,_Symbol,mn,price,minMargin) ||
+         !MathIsValidNumber(minMargin) || minMargin<0.0)
+        {
+         PrintFormat("[SMC-TRADE] OrderCalcMargin failed at minimum volume (error %d); refusing entry",
+                     GetLastError());
+         return false;
+        }
+      if(minMargin>allowed)
+        {
+         PrintFormat("[SMC-TRADE] insufficient free margin: minimum volume requires %.2f; reserve is %.2f",
+                     minMargin,allowed);
+         return false;
+        }
+
+      // Binary-search the highest broker-valid volume step that fits the
+      // reserve. This is bounded even when a symbol uses tiny volume steps.
+      long low=0;
+      long high=maxUnits;
+      while(low<high)
+        {
+         long mid=low+(high-low+1)/2;
+         double candidate=NormalizeDouble(mn+(double)mid*step,digits);
+         double need=0.0;
+         ResetLastError();
+         if(!OrderCalcMargin(ot,_Symbol,candidate,price,need) ||
+            !MathIsValidNumber(need) || need<0.0)
+           {
+            PrintFormat("[SMC-TRADE] OrderCalcMargin failed during volume search (error %d); refusing entry",
+                        GetLastError());
+            return false;
+           }
+         if(need<=allowed)
+            low=mid;
+         else
+            high=mid-1;
+        }
+
+      fitted=NormalizeDouble(mn+(double)low*step,digits);
+      if(fitted>requested+1e-9 || fitted<mn-1e-9)
+        {
+         fitted=0.0;
+         return false;
+        }
+      return true;
+     }
+
+   bool FilledRetcode(const bool apiOk) const
+     {
+      if(!apiOk)
+         return false;
+      uint rc=m_trade.ResultRetcode();
+      return ((rc==TRADE_RETCODE_DONE || rc==TRADE_RETCODE_DONE_PARTIAL) &&
+              m_trade.ResultDeal()>0 && m_trade.ResultVolume()>0.0);
+     }
+
+   bool ModifyConfirmed(const ulong ticket,const double sl,const double tp)
+     {
+      bool apiOk=m_trade.PositionModify(ticket,sl,tp);
+      uint rc=m_trade.ResultRetcode();
+      if(!apiOk || (rc!=TRADE_RETCODE_DONE && rc!=TRADE_RETCODE_NO_CHANGES))
+         return false;
+      if(!PositionSelectByTicket(ticket))
+         return false;
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      double tolerance=(point>0.0 ? point*0.5 : 1e-8);
+      double gotSL=PositionGetDouble(POSITION_SL);
+      double gotTP=PositionGetDouble(POSITION_TP);
+      if(sl>0.0 && MathAbs(gotSL-sl)>tolerance)
+         return false;
+      if(tp>0.0 && MathAbs(gotTP-tp)>tolerance)
+         return false;
+      return true;
+     }
+
+   bool CloseConfirmed(const ulong ticket,const long identifier)
+     {
+      bool apiOk=m_trade.PositionClose(ticket);
+      uint rc=m_trade.ResultRetcode();
+      if(!apiOk || (rc!=TRADE_RETCODE_DONE && rc!=TRADE_RETCODE_DONE_PARTIAL))
+         return false;
+      return !PositionIdentifierIsOpen(identifier);
+     }
+
+   void TrackConfirmedPosition(const ulong deal,const int dir,const double stop,
+                               const double fallbackRisk,const long obId,const double score)
+     {
+      m_openPosId=0;
+      if(deal>0 && HistoryDealSelect(deal))
+         m_openPosId=(long)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+
+      ulong ticket=0;
+      int posDir=0;
+      datetime opened=0;
+      if(FindPosition(ticket,posDir,opened) && PositionSelectByTicket(ticket))
+        {
+         if(m_openPosId<=0)
+            m_openPosId=PositionGetInteger(POSITION_IDENTIFIER);
+         double fill=PositionGetDouble(POSITION_PRICE_OPEN);
+         double volume=PositionGetDouble(POSITION_VOLUME);
+         double actual=0.0;
+         if(LossAtStop(posDir,volume,fill,stop,actual))
+            m_openRiskMoney=actual;
+         else
+            m_openRiskMoney=fallbackRisk;
+         m_openTime=opened;
         }
       else
         {
-         entry = bid;
-         sl    = obTop;
-         risk  = sl - entry;
-         tp    = m_ride ? 0.0 : entry - risk * m_rr;
+         double fill=m_trade.ResultPrice();
+         double volume=m_trade.ResultVolume();
+         double actual=0.0;
+         if(fill>0.0 && volume>0.0 && LossAtStop(dir,volume,fill,stop,actual))
+            m_openRiskMoney=actual;
+         else
+            m_openRiskMoney=fallbackRisk;
+         m_openTime=TimeCurrent();
         }
-      sl = NormalizeDouble(sl, digits);
-      tp = (tp > 0.0) ? NormalizeDouble(tp, digits) : 0.0;
+      m_openObId=obId;
+      m_openScore=score;
+     }
 
-      if(risk <= 0.0 || risk <= stops)
+public:
+                     CSMCTradeEngine(void) : m_enabled(false),m_oppExit(false),m_rr(1.0),
+                        m_ride(false),m_alerts(true),m_guard(NULL),m_riskPct(false),
+                        m_riskPercent(0.5),m_beEnabled(false),m_bePoints(100),m_lots(0.01),
+                        m_magic(0),m_obTF(PERIOD_CURRENT),m_ready(false),m_warned(false),
+                        m_sent(0),m_closed(0),m_beMoved(0),m_rideExits(0),m_alerted(0),
+                        m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
+                        m_openTime(0),m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
+                        m_pendingOrder(0),m_pendingObId(0),m_pendingScore(0.0),
+                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0) {}
+
+   void Init(const bool enabled,const double lots,const long magic,const int slippage,
+             const double rr,const bool beEnabled,const int bePoints,const bool ride,
+             const bool alerts,const bool riskPct,const double riskPercent)
+     {
+      m_enabled=enabled;
+      m_lots=(lots>0.0 ? lots : 0.01);
+      m_rr=(rr>0.0 ? rr : 1.0);
+      m_beEnabled=beEnabled;
+      m_bePoints=(bePoints>0 ? bePoints : 100);
+      m_ride=ride;
+      m_alerts=alerts;
+      m_riskPct=riskPct;
+      m_riskPercent=riskPercent;
+      m_magic=magic;
+      m_trade.SetExpertMagicNumber((ulong)magic);
+      m_trade.SetDeviationInPoints((ulong)MathMax(0,slippage));
+      m_trade.SetTypeFillingBySymbol(_Symbol);
+      m_trade.SetAsyncMode(false);
+      m_trade.LogLevel(LOG_LEVEL_ERRORS);
+      m_ready=true;
+      m_warned=false;
+      m_sent=0;
+      m_closed=0;
+      m_beMoved=0;
+      m_rideExits=0;
+      m_alerted=0;
+      m_skipped=0;
+      m_last="";
+      m_pendingOrder=0;
+      m_pendingObId=0;
+      m_pendingScore=0.0;
+      m_pendingStop=0.0;
+      m_pendingDir=SMC_DIR_BULL;
+      m_openPosId=0;
+      SyncPositionTracking();
+     }
+
+   void SetEnabled(const bool on) { if(on!=m_enabled) { m_enabled=on; Print("[SMC-TRADE] execution ",on ? "ON" : "OFF"); } }
+   void SetLots(const double lots) { if(lots>0.0) m_lots=lots; }
+   void SetOBTimeframe(const ENUM_TIMEFRAMES tf) { m_obTF=tf; }
+   void SetTargetRR(const double rr) { if(rr>0.0) m_rr=rr; }
+   void SetBreakEven(const bool on,const int points)
+     {
+      if(on!=m_beEnabled)
+         Print("[SMC-TRADE] break even ",on ? "ON" : "OFF");
+      m_beEnabled=on;
+      if(points>0)
+         m_bePoints=points;
+     }
+   void SetRideTrend(const bool on)
+     {
+      if(on!=m_ride)
+         Print("[SMC-TRADE] ride the trend ",on ? "ON (no fixed target)" : "OFF");
+      m_ride=on;
+     }
+   void AttachGuard(CSMCCapitalGuard *g) { m_guard=g; }
+   void SetRiskPercent(const bool on,const double pct)
+     {
+      if(on!=m_riskPct)
+         Print("[SMC-TRADE] position sizing: ",on ? "percent of equity" : "fixed lots");
+      m_riskPct=on;
+      if(pct>0.0)
+         m_riskPercent=pct;
+     }
+   bool RiskPercentMode(void) const { return m_riskPct; }
+   double RiskPercent(void) const { return m_riskPercent; }
+   void SetResultFile(const string f) { m_resultFile=f; }
+   void CloseResultFile(void)
+     {
+      if(m_resultHandle!=INVALID_HANDLE)
         {
-         if(m_enabled)
-           {
-            m_skipped++;
-            m_last = StringFormat("skip OB #%I64d: stop too close (%.1f points)", obId, risk / (point > 0 ? point : 1));
-           }
-         return false;                            // an unusable stop is not worth announcing
+         FileClose(m_resultHandle);
+         m_resultHandle=INVALID_HANDLE;
+        }
+     }
+   void SetAlerts(const bool on)
+     {
+      if(on!=m_alerts)
+         Print("[SMC-TRADE] entry alerts ",on ? "ON" : "OFF");
+      m_alerts=on;
+     }
+   bool Alerts(void) const { return m_alerts; }
+   int Alerted(void) const { return m_alerted; }
+   bool RideTrend(void) const { return m_ride; }
+   int RideExits(void) const { return m_rideExits; }
+   double TargetRR(void) const { return m_rr; }
+   bool BreakEven(void) const { return m_beEnabled; }
+   int BreakEvenPoints(void) const { return m_bePoints; }
+   int BreakEvenMoved(void) const { return m_beMoved; }
+   void SetOppositeExit(const bool on) { if(on!=m_oppExit) { m_oppExit=on; Print("[SMC-TRADE] opposite block exit ",on ? "ON" : "OFF"); } }
+   bool OppositeExit(void) const { return m_oppExit; }
+   int Closed(void) const { return m_closed; }
+   bool IsEnabled(void) const { return m_enabled; }
+   double Lots(void) const { return m_lots; }
+   int Sent(void) const { return m_sent; }
+   int Skipped(void) const { return m_skipped; }
+   string LastAction(void) const { return m_last; }
+   string StatusText(void) const
+     {
+      return StringFormat("trading %s | %s | %s | BE %s (%d pts) | opposite exit %s | alerts %s | sent %d | closed %d | skipped %d%s",
+                          m_enabled ? "ON" : "OFF",
+                          m_riskPct ? StringFormat("risk %.2f%%",m_riskPercent) : StringFormat("fixed %.2f lots",m_lots),
+                          m_ride ? "ride" : StringFormat("1:%.2f",m_rr),
+                          m_beEnabled ? "ON" : "OFF",m_bePoints,m_oppExit ? "ON" : "OFF",
+                          m_alerts ? "ON" : "OFF",m_sent,m_closed,m_skipped,
+                          m_last=="" ? "" : " | "+m_last);
+     }
+
+   void EntryAlert(const int dir,const double entry,const double sl,const double tp,
+                   const long obId,const bool traded)
+     {
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      string side=(dir==SMC_DIR_BULL) ? "BUY" : "SELL";
+      string target=(tp>0.0) ? StringFormat("TP %.*f",digits,tp) : "TP at opposite block";
+      string message=StringFormat("%s %s %s entry %.*f SL %.*f %s (OB #%I64d)%s",
+                                  _Symbol,SMC_TFText(m_obTF),side,digits,entry,digits,sl,
+                                  target,obId,traded ? "" : " [signal only]");
+      m_alerted++;
+      Alert(message);
+      Print("[SMC-TRADE][ALERT] ",message);
+     }
+
+   //--- Recover a still-open position after EA/terminal restart so its eventual
+   //--- close is included in the loss streak and results ledger.
+   void SyncPositionTracking(void)
+     {
+      if(!m_ready)
+         return;
+      ulong ticket=0;
+      int dir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
+         return;
+
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      bool recovered=(m_openPosId<=0);
+      if(!recovered && identifier!=m_openPosId)
+         return; // do not attach another position to this trade's result record
+
+      if(recovered)
+        {
+         m_openPosId=identifier;
+         m_openTime=opened;
+         m_openObId=0;
+         m_openScore=0.0;
         }
 
-      //--- from here the setup is valid. Announce it before anything can stop the order,
-      //--- so the alert is identical whether or not the EA is allowed to trade.
-      //--- a guard refusal is decided before the alert, so the alert can say
-      //--- honestly whether the EA is going to act on what it just announced
-      bool allowed   = (m_guard == NULL) ? true : m_guard.AllowNewTrade(risk);
-      bool willTrade = m_enabled && allowed &&
-                       TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED) &&
-                       !HasPosition();
-      if(m_alerts)
-         EntryAlert(dir, entry, sl, tp, obId, willTrade);
+      // Re-evaluate the exposure after partial fills/volume changes. Do not overwrite
+      // the original R denominator after the stop has already been moved to breakeven.
+      double sl=PositionGetDouble(POSITION_SL);
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN);
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      if(sl>0.0)
+        {
+         double currentRisk=0.0;
+         if(LossAtStop(dir,volume,entry,sl,currentRisk))
+            m_openRiskMoney=currentRisk;
+        }
 
-      if(!m_enabled)
+      if(recovered)
+         PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; estimated risk %.2f",
+                     m_openPosId,m_openRiskMoney);
+     }
+
+   //--- A signal is sized and margin-checked before an order request is sent.
+   bool OnSignal(const int dir,const double obTop,const double obBottom,
+                 const long obId,const long cisdId,const double score=0.0)
+     {
+      if(!m_ready || (!m_enabled && !m_alerts))
          return false;
+      if(obTop<=obBottom || (dir!=SMC_DIR_BULL && dir!=SMC_DIR_BEAR))
+         return false;
+
+      MqlTick tick;
+      if(!SymbolInfoTick(_Symbol,tick) || tick.ask<=0.0 || tick.bid<=0.0)
+        {
+         m_skipped++;
+         m_last="skip: no valid market tick";
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
+      double entry=(dir==SMC_DIR_BULL) ? tick.ask : tick.bid;
+      double sl=(dir==SMC_DIR_BULL) ? obBottom : obTop;
+      sl=NormalizeDouble(sl,digits);
+      double risk=(dir==SMC_DIR_BULL) ? entry-sl : sl-entry;
+      double tp=m_ride ? 0.0 : ((dir==SMC_DIR_BULL) ? entry+risk*m_rr : entry-risk*m_rr);
+      tp=(tp>0.0) ? NormalizeDouble(tp,digits) : 0.0;
+
+      if(point<=0.0 || risk<=0.0 || risk<=stops)
+        {
+         m_skipped++;
+         m_last=StringFormat("skip OB #%I64d: invalid/too-close stop (%.1f points)",obId,
+                             risk/(point>0.0 ? point : 1.0));
+         Print("[SMC-TRADE] ",m_last);
+         if(m_alerts && entry>0.0 && sl>0.0)
+            EntryAlert(dir,entry,sl,tp,obId,false);
+         return false;
+        }
+
+      bool allowed=(m_guard==NULL) ? true : m_guard.AllowNewTrade(risk);
+      if(!m_enabled)
+        {
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
+         return false;
+        }
       if(!allowed)
         {
          m_skipped++;
-         m_last = StringFormat("skip OB #%I64d: %s", obId, SMC_GuardName(m_guard.LastBlock()));
+         m_last=StringFormat("skip OB #%I64d: %s",obId,SMC_GuardName(m_guard.LastBlock()));
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
          return false;
         }
       if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
         {
+         m_skipped++;
+         m_last="skip: terminal or EA trading permission is OFF";
          if(!m_warned)
            {
-            m_warned = true;
-            Print("[SMC-TRADE] trading is not allowed for this terminal / EA: no orders will be sent");
+            m_warned=true;
+            Print("[SMC-TRADE] ",m_last);
            }
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
          return false;
         }
       if(HasPosition())
         {
          m_skipped++;
-         m_last = StringFormat("skip OB #%I64d: a position is already open", obId);
+         m_last=StringFormat("skip OB #%I64d: a position or active order already exists",obId);
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
          return false;
         }
 
-      double riskMoney = 0.0;
-      double lots = m_riskPct ? NormLots(LotsForRisk(risk, riskMoney)) : NormLots(m_lots);
-      lots = FitMargin(lots, dir);
-      if(lots < SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN) - 1e-9)
+      double lots=0.0;
+      double riskBudget=0.0;
+      double expectedLoss=0.0;
+      if(m_riskPct)
         {
-         m_skipped++;
-         m_last = StringFormat("skip OB #%I64d: risk %.2f is below one minimum lot", obId, riskMoney);
-         Print("[SMC-TRADE] ", m_last);
-         return false;
-        }
-      string cm   = StringFormat("SMC OB#%I64d CISD#%I64d", obId, cisdId);
-      bool   ok   = (dir == SMC_DIR_BULL) ? m_trade.Buy(lots, _Symbol, 0.0, sl, tp, cm)
-                                          : m_trade.Sell(lots, _Symbol, 0.0, sl, tp, cm);
-      if(ok)
-        {
-         m_sent++;
-         //--- remember this trade so its result can be matched to its score later
-         m_openPosId     = 0;
-         if(PositionSelect(_Symbol) && PositionGetInteger(POSITION_MAGIC) == m_magic)
-            m_openPosId  = PositionGetInteger(POSITION_IDENTIFIER);
-         m_openObId      = obId;
-         m_openScore     = score;
-         m_openTime      = TimeCurrent();
-         m_openRiskMoney = (riskMoney > 0.0) ? riskMoney
-                           : (risk / (point > 0.0 ? point : 1.0)) * lots *
-                             SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE) *
-                             (point / MathMax(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE), 1e-9));
-         if(m_riskPct)
-            PrintFormat("[SMC-TRADE] sizing: equity %.2f, risk %.2f%% = %.2f, stop %.1f points -> %.2f lots",
-                        AccountInfoDouble(ACCOUNT_EQUITY), m_riskPercent, riskMoney,
-                        risk / (point > 0 ? point : 1), lots);
-         m_last = (tp > 0.0)
-               ? StringFormat("%s %.2f @ %.*f sl %.*f tp %.*f (OB #%I64d)",
-                              dir == SMC_DIR_BULL ? "BUY" : "SELL", lots, digits, entry, digits, sl, digits, tp, obId)
-               : StringFormat("%s %.2f @ %.*f sl %.*f riding the trend (OB #%I64d)",
-                              dir == SMC_DIR_BULL ? "BUY" : "SELL", lots, digits, entry, digits, sl, obId);
-         Print("[SMC-TRADE] ", m_last);
+         if(!LotsForRisk(dir,entry,sl,lots,riskBudget,expectedLoss))
+           {
+            m_skipped++;
+            m_last=StringFormat("skip OB #%I64d: risk sizing failed; no fixed-lot fallback",obId);
+            Print("[SMC-TRADE] ",m_last);
+            if(m_alerts)
+               EntryAlert(dir,entry,sl,tp,obId,false);
+            return false;
+           }
         }
       else
         {
+         lots=NormLotsDown(m_lots);
+         if(lots<=0.0)
+           {
+            m_skipped++;
+            m_last=StringFormat("skip OB #%I64d: fixed lot is below broker minimum or volume rules",obId);
+            Print("[SMC-TRADE] ",m_last);
+            if(m_alerts)
+               EntryAlert(dir,entry,sl,tp,obId,false);
+            return false;
+           }
+        }
+
+      double marginPrice=(dir==SMC_DIR_BULL) ? tick.ask : tick.bid;
+      double marginLots=0.0;
+      double requestedLots=lots;
+      if(!FitMargin(lots,dir,marginPrice,marginLots))
+        {
          m_skipped++;
-         m_last = StringFormat("order rejected: retcode %d (%s)", m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
-         Print("[SMC-TRADE] ", m_last);
-        }
-      return ok;
-     }
-
-   //--- A trade that is no longer open gets its realised result written next to the
-   //--- score it was given. This is what turns the confidence log into something a
-   //--- regression can use.
-   void              RecordClosedTrade(void)
-     {
-      if(m_openPosId == 0)
-         return;
-      if(PositionSelectByTicket(m_openPosId))
-         return;                                   // still open
-      double profit = 0.0;
-      if(HistorySelectByPosition(m_openPosId))
-        {
-         int deals = HistoryDealsTotal();
-         for(int i = 0; i < deals; i++)
-           {
-            ulong d = HistoryDealGetTicket(i);
-            if(d == 0)
-               continue;
-            profit += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP)
-                      + HistoryDealGetDouble(d, DEAL_COMMISSION);
-           }
-        }
-      double realisedR = (m_openRiskMoney > 0.0) ? profit / m_openRiskMoney : 0.0;
-      if(StringLen(m_resultFile) > 0)
-        {
-         if(m_resultHandle == INVALID_HANDLE)
-           {
-            m_resultHandle = FileOpen(m_resultFile, FILE_READ | FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ',');
-            if(m_resultHandle != INVALID_HANDLE)
-               FileSeek(m_resultHandle, 0, SEEK_END);
-           }
-         int h = m_resultHandle;
-         if(h != INVALID_HANDLE)
-           {
-            if(FileSize(h) == 0)
-               FileWrite(h, "open_time", "close_time", "symbol", "ob_id", "score",
-                         "risk_money", "profit", "realised_r");
-            FileSeek(h, 0, SEEK_END);
-            FileWrite(h, TimeToString(m_openTime, TIME_DATE | TIME_MINUTES),
-                      TimeToString(TimeCurrent(), TIME_DATE | TIME_MINUTES), _Symbol, m_openObId,
-                      DoubleToString(m_openScore, 1), DoubleToString(m_openRiskMoney, 2),
-                      DoubleToString(profit, 2), DoubleToString(realisedR, 3));
-            FileFlush(h);
-           }
-        }
-      PrintFormat("[SMC-TRADE] closed OB #%I64d: %.2f (%.2f R), score %.1f",
-                  m_openObId, profit, realisedR, m_openScore);
-      if(m_guard != NULL)
-         m_guard.OnTradeClosed(profit);
-      m_openPosId = 0;
-     }
-
-   //--- The equity stop asked for a flatten. Closing is this layer's job, so the
-   //--- guard never touches the broker.
-   bool              FlattenIfAsked(void)
-     {
-      if(m_guard == NULL || !m_guard.FlattenRequested())
+         m_last=StringFormat("skip OB #%I64d: margin preflight failed",obId);
+         Print("[SMC-TRADE] ",m_last);
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
          return false;
-      m_guard.ClearFlatten();
-      if(!PositionSelect(_Symbol) || PositionGetInteger(POSITION_MAGIC) != m_magic)
-         return false;
-      ulong ticket = PositionGetInteger(POSITION_TICKET);
-      if(m_trade.PositionClose(ticket))
+        }
+      lots=marginLots;
+      if(lots<requestedLots-1e-9)
+         PrintFormat("[SMC-TRADE] margin reserve reduced volume from %.8f to %.8f lots",requestedLots,lots);
+
+      if(!LossAtStop(dir,lots,entry,sl,expectedLoss))
         {
-         Print("[SMC-TRADE] flattened on the equity stop");
+         m_skipped++;
+         m_last=StringFormat("skip OB #%I64d: final stop-loss risk could not be calculated",obId);
+         Print("[SMC-TRADE] ",m_last);
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
+         return false;
+        }
+      if(m_riskPct && expectedLoss>riskBudget+MathMax(0.01,riskBudget*0.000001))
+        {
+         m_skipped++;
+         m_last=StringFormat("skip OB #%I64d: margin-adjusted volume exceeds risk budget",obId);
+         Print("[SMC-TRADE] ",m_last);
+         if(m_alerts)
+            EntryAlert(dir,entry,sl,tp,obId,false);
+         return false;
+        }
+
+      string comment=StringFormat("SMC OB#%I64d CISD#%I64d",obId,cisdId);
+      ResetLastError();
+      bool apiOk=(dir==SMC_DIR_BULL) ? m_trade.Buy(lots,_Symbol,0.0,sl,tp,comment)
+                                      : m_trade.Sell(lots,_Symbol,0.0,sl,tp,comment);
+      uint rc=m_trade.ResultRetcode();
+      ulong deal=m_trade.ResultDeal();
+      ulong order=m_trade.ResultOrder();
+      double filledVolume=m_trade.ResultVolume();
+      double fillPrice=m_trade.ResultPrice();
+
+      if(FilledRetcode(apiOk))
+        {
+         TrackConfirmedPosition(deal,dir,sl,expectedLoss,obId,score);
+         m_sent++;
+         if(m_alerts)
+            EntryAlert(dir,fillPrice>0.0 ? fillPrice : entry,sl,tp,obId,true);
+         m_pendingOrder=0;
+         if(m_riskPct)
+            PrintFormat("[SMC-TRADE] sizing: equity %.2f, budget %.2f (%.2f%%), estimated SL loss %.2f, filled %.4f lots",
+                        AccountInfoDouble(ACCOUNT_EQUITY),riskBudget,m_riskPercent,m_openRiskMoney,filledVolume);
+         else
+            PrintFormat("[SMC-TRADE] fixed volume %.4f lots; estimated account-currency loss at SL %.2f",
+                        filledVolume,m_openRiskMoney);
+         if(m_riskPct && m_openRiskMoney>riskBudget+MathMax(0.01,riskBudget*0.01))
+            PrintFormat("[SMC-TRADE][WARNING] actual fill risk %.2f exceeded the requested budget %.2f; review slippage",
+                        m_openRiskMoney,riskBudget);
+         m_last=StringFormat("%s %.4f @ %.*f sl %.*f %s (deal %I64u)",
+                             dir==SMC_DIR_BULL ? "BUY" : "SELL",filledVolume,digits,
+                             (fillPrice>0.0 ? fillPrice : entry),digits,sl,
+                             tp>0.0 ? StringFormat("tp %.*f",digits,tp) : "riding",deal);
+         Print("[SMC-TRADE] confirmed: ",m_last);
          return true;
         }
-      Print("[SMC-TRADE] equity stop could not close the position: retcode ", m_trade.ResultRetcode());
+
+      if(apiOk && rc==TRADE_RETCODE_PLACED && order>0)
+        {
+         m_pendingOrder=order;
+         m_pendingObId=obId;
+         m_pendingScore=score;
+         m_pendingDir=dir;
+         m_pendingStop=sl;
+         m_last=StringFormat("order %I64u placed; waiting for broker fill confirmation",order);
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+
+      m_skipped++;
+      m_last=StringFormat("order not confirmed: API=%s retcode %u (%s), deal %I64u, order %I64u, volume %.4f",
+                          apiOk ? "true" : "false",rc,m_trade.ResultRetcodeDescription(),
+                          deal,order,filledVolume);
+      Print("[SMC-TRADE] ",m_last);
+      if(m_alerts)
+         EntryAlert(dir,entry,sl,tp,obId,false);
       return false;
      }
 
-   //--- Break-even: once the open position is m_bePoints in profit, the stop is
-   //--- moved to the entry price. Runs once per position; a stop already at or
-   //--- beyond entry is left alone.
-   bool              ManageOpenPosition(void)
+   //--- Reconcile a previously PLACED order only after its terminal history
+   //--- state and actual position/deal history can be inspected.
+   void RefreshPendingOrder(void)
+     {
+      if(m_pendingOrder==0)
+         return;
+      bool active=false;
+      for(int i=OrdersTotal()-1; i>=0; i--)
+        {
+         ulong t=OrderGetTicket(i);
+         if(t==m_pendingOrder)
+           {
+            active=true;
+            break;
+           }
+        }
+      if(active)
+         return;
+
+      if(!HistoryOrderSelect(m_pendingOrder))
+         return; // history may not have synchronised yet; retry on the next tick
+
+      ulong order=m_pendingOrder;
+      ENUM_ORDER_STATE state=(ENUM_ORDER_STATE)HistoryOrderGetInteger(order,ORDER_STATE);
+      long positionId=HistoryOrderGetInteger(order,ORDER_POSITION_ID);
+
+      if(positionId>0)
+        {
+         SyncPositionTracking();
+
+         if(m_openPosId<=0)
+           {
+            if(!HistorySelectByPosition((ulong)positionId))
+               return;
+            double totalVolume=0.0;
+            double weightedPrice=0.0;
+            datetime openTime=0;
+            for(int i=0; i<HistoryDealsTotal(); i++)
+              {
+               ulong deal=HistoryDealGetTicket(i);
+               if(deal==0)
+                  continue;
+               ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+               ENUM_DEAL_TYPE type=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
+               if(entry!=DEAL_ENTRY_IN || (type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL))
+                  continue;
+               double volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+               double price=HistoryDealGetDouble(deal,DEAL_PRICE);
+               if(volume<=0.0 || price<=0.0)
+                  continue;
+               totalVolume+=volume;
+               weightedPrice+=volume*price;
+               datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
+               if(openTime==0 || dealTime<openTime)
+                  openTime=dealTime;
+              }
+
+            if(totalVolume<=0.0)
+               return; // keep the pending identifier until entry deals arrive
+            m_openPosId=positionId;
+            m_openTime=openTime;
+            m_openObId=m_pendingObId;
+            m_openScore=m_pendingScore;
+            double risk=0.0;
+            if(LossAtStop(m_pendingDir,totalVolume,weightedPrice/totalVolume,m_pendingStop,risk))
+               m_openRiskMoney=risk;
+            else
+               m_openRiskMoney=0.0;
+           }
+
+         if(m_openPosId==positionId)
+           {
+            m_openObId=m_pendingObId;
+            m_openScore=m_pendingScore;
+            m_sent++;
+            m_last=StringFormat("placed order %I64u confirmed from deal history; position %I64d reconciled",
+                                order,positionId);
+            Print("[SMC-TRADE] confirmed: ",m_last);
+            m_pendingOrder=0;
+            m_pendingObId=0;
+            m_pendingScore=0.0;
+            m_pendingStop=0.0;
+            if(!PositionIdentifierIsOpen(positionId))
+               RecordClosedTrade(); // also accounts for a trade closed before the next tick
+            return;
+           }
+        }
+
+      m_last=StringFormat("order %I64u ended without an executed position (state %d)",
+                          order,(int)state);
+      Print("[SMC-TRADE] ",m_last);
+      m_pendingOrder=0;
+      m_pendingObId=0;
+      m_pendingScore=0.0;
+      m_pendingStop=0.0;
+     }
+
+   void RecordClosedTrade(void)
+     {
+      if(m_openPosId<=0 || PositionIdentifierIsOpen(m_openPosId))
+         return;
+      if(!HistorySelectByPosition((ulong)m_openPosId))
+        {
+         PrintFormat("[SMC-TRADE] history for closed position %I64d is not ready (error %d); will retry",
+                     m_openPosId,GetLastError());
+         return;
+        }
+
+      double profit=0.0;
+      datetime closeTime=0;
+      int deals=HistoryDealsTotal();
+      for(int i=0; i<deals; i++)
+        {
+         ulong deal=HistoryDealGetTicket(i);
+         if(deal==0)
+            continue;
+         profit+=HistoryDealGetDouble(deal,DEAL_PROFIT)+
+                 HistoryDealGetDouble(deal,DEAL_SWAP)+
+                 HistoryDealGetDouble(deal,DEAL_COMMISSION);
+         datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
+         if(dealTime>closeTime)
+            closeTime=dealTime;
+        }
+
+      double realisedR=(m_openRiskMoney>0.0) ? profit/m_openRiskMoney : 0.0;
+      if(StringLen(m_resultFile)>0)
+        {
+         if(m_resultHandle==INVALID_HANDLE)
+           {
+            m_resultHandle=FileOpen(m_resultFile,FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON,',');
+            if(m_resultHandle!=INVALID_HANDLE)
+               FileSeek(m_resultHandle,0,SEEK_END);
+           }
+         if(m_resultHandle!=INVALID_HANDLE)
+           {
+            if(FileSize(m_resultHandle)==0)
+               FileWrite(m_resultHandle,"open_time","close_time","symbol","ob_id","score",
+                         "risk_money","profit","realised_r");
+            FileSeek(m_resultHandle,0,SEEK_END);
+            FileWrite(m_resultHandle,TimeToString(m_openTime,TIME_DATE|TIME_MINUTES),
+                      TimeToString(closeTime>0 ? closeTime : TimeCurrent(),TIME_DATE|TIME_MINUTES),
+                      _Symbol,m_openObId,DoubleToString(m_openScore,1),
+                      DoubleToString(m_openRiskMoney,2),DoubleToString(profit,2),
+                      DoubleToString(realisedR,3));
+            FileFlush(m_resultHandle);
+           }
+        }
+      PrintFormat("[SMC-TRADE] closed OB #%I64d: %.2f (%.2f R), score %.1f",
+                  m_openObId,profit,realisedR,m_openScore);
+      if(m_guard!=NULL)
+         m_guard.OnTradeClosed(profit);
+      m_openPosId=0;
+      m_openObId=0;
+      m_openScore=0.0;
+      m_openRiskMoney=0.0;
+      m_openTime=0;
+     }
+
+   //--- Keep the flatten request armed until the broker confirms the position
+   //--- is actually gone. A failed close is retried on the next tick.
+   bool FlattenIfAsked(void)
+     {
+      if(m_guard==NULL || !m_guard.FlattenRequested())
+         return false;
+      ulong ticket=0;
+      int dir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,dir,opened))
+        {
+         m_guard.ClearFlatten();
+         return false;
+        }
+      long identifier=0;
+      if(PositionSelectByTicket(ticket))
+         identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      if(CloseConfirmed(ticket,identifier))
+        {
+         m_guard.ClearFlatten();
+         Print("[SMC-TRADE] equity-stop flatten confirmed by broker");
+         return true;
+        }
+      PrintFormat("[SMC-TRADE] equity-stop close not confirmed: retcode %u (%s); retrying",
+                  m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+      return false;
+     }
+
+   bool ManageOpenPosition(void)
      {
       if(!m_enabled || !m_beEnabled || !m_ready)
          return false;
-      ulong    ticket = 0;
-      int      posDir = 0;
-      datetime opened = 0;
-      if(!FindPosition(ticket, posDir, opened))
-         return false;
-      if(!PositionSelectByTicket(ticket))
+      ulong ticket=0;
+      int posDir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
          return false;
 
-      double point = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-      if(point <= 0.0)
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      if(point<=0.0)
          return false;
-      int    digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-      double entry  = NormalizeDouble(PositionGetDouble(POSITION_PRICE_OPEN), digits);
-      double sl     = PositionGetDouble(POSITION_SL);
-      double tp     = PositionGetDouble(POSITION_TP);
-      double price  = PositionGetDouble(POSITION_PRICE_CURRENT);
-      double profit = (posDir == SMC_DIR_BULL) ? (price - entry) : (entry - price);
-      if(profit < m_bePoints * point)
-         return false;                            // not far enough in profit yet
-      //--- already at or beyond entry: nothing to do
-      if(sl != 0.0 && ((posDir == SMC_DIR_BULL && sl >= entry) || (posDir == SMC_DIR_BEAR && sl <= entry)))
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      double entry=NormalizeDouble(PositionGetDouble(POSITION_PRICE_OPEN),digits);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double price=PositionGetDouble(POSITION_PRICE_CURRENT);
+      double profit=(posDir==SMC_DIR_BULL) ? price-entry : entry-price;
+      if(profit<m_bePoints*point)
          return false;
-      //--- respect the broker's minimum distance from the current price
-      double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
-      if(MathAbs(price - entry) <= stops)
+      if(sl!=0.0 && ((posDir==SMC_DIR_BULL && sl>=entry) ||
+                     (posDir==SMC_DIR_BEAR && sl<=entry)))
+         return false;
+      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
+      if(MathAbs(price-entry)<=stops)
          return false;
 
-      if(!m_trade.PositionModify(ticket, entry, tp))
+      if(!ModifyConfirmed(ticket,entry,tp))
         {
-         m_last = StringFormat("break even failed: retcode %d (%s)",
-                               m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
-         Print("[SMC-TRADE] ", m_last);
+         m_last=StringFormat("break-even modification not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
          return false;
         }
       m_beMoved++;
-      m_last = StringFormat("stop moved to break even at %.*f (%.0f points in profit)",
-                            digits, entry, profit / point);
-      Print("[SMC-TRADE] ", m_last);
+      m_last=StringFormat("stop moved to break even at %.*f (%.0f points in profit)",
+                          digits,entry,profit/point);
+      Print("[SMC-TRADE] ",m_last);
       return true;
      }
 
-   //--- Ride the trend: the nearest live Order Block facing the other way becomes
-   //--- the target. Its near edge is written as the position's take profit, and it
-   //--- is updated whenever a closer block appears. If price is already past that
-   //--- edge the position is closed at market.
-   bool              RideOpenPosition(const CSMCDetector &det)
+   bool RideOpenPosition(const CSMCDetector &det)
      {
       if(!m_enabled || !m_ride || !m_ready)
          return false;
-      ulong    ticket = 0;
-      int      posDir = 0;
-      datetime opened = 0;
-      if(!FindPosition(ticket, posDir, opened))
-         return false;
-      if(!PositionSelectByTicket(ticket))
+      ulong ticket=0;
+      int posDir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
          return false;
 
-      int    digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-      double point  = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-      double entry  = PositionGetDouble(POSITION_PRICE_OPEN);
-      double sl     = PositionGetDouble(POSITION_SL);
-      double tp     = PositionGetDouble(POSITION_TP);
-      double price  = PositionGetDouble(POSITION_PRICE_CURRENT);
-      int    want   = (posDir == SMC_DIR_BULL) ? SMC_DIR_BEAR : SMC_DIR_BULL;
-
-      //--- nearest live opposite block ahead of the trade
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double price=PositionGetDouble(POSITION_PRICE_CURRENT);
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      int want=(posDir==SMC_DIR_BULL) ? SMC_DIR_BEAR : SMC_DIR_BULL;
       SOrderBlock obs[];
-      int n = det.GetLiveOBs(want, obs);
-      double target = 0.0;
-      long   tid = 0;
-      for(int i = 0; i < n; i++)
+      int n=det.GetLiveOBs(want,obs);
+      double target=0.0;
+      long tid=0;
+      for(int i=0; i<n; i++)
         {
-         //--- a bearish block is resistance: its lower edge is the first touch from below
-         double edge = (posDir == SMC_DIR_BULL) ? obs[i].bottom : obs[i].top;
-         if(posDir == SMC_DIR_BULL && edge <= entry)
-            continue;                              // not ahead of the trade
-         if(posDir == SMC_DIR_BEAR && edge >= entry)
+         double edge=(posDir==SMC_DIR_BULL) ? obs[i].bottom : obs[i].top;
+         if(posDir==SMC_DIR_BULL && edge<=entry)
             continue;
-         if(target == 0.0 ||
-            (posDir == SMC_DIR_BULL && edge < target) || (posDir == SMC_DIR_BEAR && edge > target))
+         if(posDir==SMC_DIR_BEAR && edge>=entry)
+            continue;
+         if(target==0.0 ||
+            (posDir==SMC_DIR_BULL && edge<target) ||
+            (posDir==SMC_DIR_BEAR && edge>target))
            {
-            target = edge;
-            tid = obs[i].id;
+            target=edge;
+            tid=obs[i].id;
            }
         }
-      if(target == 0.0)
-         return false;                             // nothing opposite ahead yet: keep riding
-      target = NormalizeDouble(target, digits);
-
-      //--- already there: take it at market
-      if((posDir == SMC_DIR_BULL && price >= target) || (posDir == SMC_DIR_BEAR && price <= target))
+      if(target==0.0)
+         return false;
+      target=NormalizeDouble(target,digits);
+      if((posDir==SMC_DIR_BULL && price>=target) ||
+         (posDir==SMC_DIR_BEAR && price<=target))
         {
-         if(!m_trade.PositionClose(ticket))
+         if(!CloseConfirmed(ticket,identifier))
+           {
+            m_last=StringFormat("ride exit not confirmed: %u (%s)",
+                                m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+            Print("[SMC-TRADE] ",m_last);
             return false;
+           }
          m_rideExits++;
-         m_last = StringFormat("closed %s at opposite Order Block #%I64d (%.*f)",
-                               posDir == SMC_DIR_BULL ? "BUY" : "SELL", tid, digits, target);
-         Print("[SMC-TRADE] ", m_last);
+         m_last=StringFormat("closed at opposite Order Block #%I64d (%.*f)",tid,digits,target);
+         Print("[SMC-TRADE] ",m_last);
          return true;
         }
-      //--- otherwise park the target there, respecting the broker's minimum distance
-      double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
-      if(MathAbs(target - price) <= stops)
+      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
+      if(point<=0.0 || MathAbs(target-price)<=stops)
          return false;
-      if(MathAbs(tp - target) < point / 2.0)
-         return false;                             // already set there
-      if(!m_trade.PositionModify(ticket, sl, target))
+      if(MathAbs(tp-target)<point/2.0)
          return false;
-      m_last = StringFormat("target set at opposite Order Block #%I64d (%.*f)", tid, digits, target);
+      if(!ModifyConfirmed(ticket,sl,target))
+        {
+         m_last=StringFormat("ride target modification not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+      m_last=StringFormat("target set at opposite Order Block #%I64d (%.*f)",tid,digits,target);
+      Print("[SMC-TRADE] ",m_last);
       return true;
      }
 
-   //--- Opposite Block Exit: a block created against the open position, and now
-   //--- retested by price, closes that position.
-   bool              OnOppositeBlockRetest(const SSMCEvent &e, const CSMCDetector &det, const bool zorder)
+   bool OnOppositeBlockRetest(const SSMCEvent &e,const CSMCDetector &det,const bool zorder)
      {
-      if(!m_enabled || !m_oppExit || !m_ready || e.historical)
+      if(!m_enabled || !m_oppExit || !m_ready || e.historical || e.type!=SMC_EVT_OB_RETEST)
          return false;
-      if(e.type != SMC_EVT_OB_RETEST)
+      ulong ticket=0;
+      int posDir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
          return false;
-      ulong    ticket = 0;
-      int      posDir = 0;
-      datetime opened = 0;
-      if(!FindPosition(ticket, posDir, opened))
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      if(e.dir==posDir)
          return false;
-      if(e.dir == posDir)
-         return false;                            // same side as the trade: not an exit
-      int idx = det.FindById(e.obId);
+      int idx=det.FindById(e.obId);
       SOrderBlock ob;
-      if(idx < 0 || !det.GetOB(idx, ob))
+      if(idx<0 || !det.GetOB(idx,ob) || ob.confirmTime<=opened)
          return false;
-      if(ob.confirmTime <= opened)
-         return false;                            // the block is older than the trade
-      if(!m_trade.PositionClose(ticket))
+      if(!CloseConfirmed(ticket,identifier))
         {
-         m_last = StringFormat("close failed: retcode %d (%s)", m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
-         Print("[SMC-TRADE] ", m_last);
+         m_last=StringFormat("opposite-block close not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
          return false;
         }
       m_closed++;
-      m_last = StringFormat("closed %s on retested opposite %s #%I64d",
-                            posDir == SMC_DIR_BULL ? "BUY" : "SELL",
-                            zorder ? "ZOrder Block" : "Order Block", e.obId);
-      Print("[SMC-TRADE] ", m_last);
+      m_last=StringFormat("closed %s on retested opposite %s #%I64d",
+                          posDir==SMC_DIR_BULL ? "BUY" : "SELL",
+                          zorder ? "ZOrder Block" : "Order Block",e.obId);
+      Print("[SMC-TRADE] ",m_last);
       return true;
      }
 
-   //--- detector events: entries come from the confirmed setup; retests can exit
-   void              OnDetectorEvent(const SSMCEvent &e, const CSMCDetector &det) { OnOppositeBlockRetest(e, det, false); }
-   void              OnZOrderEvent(const SSMCEvent &e, const CSMCDetector &zdet) { OnOppositeBlockRetest(e, zdet, true); }
-   void              OnCISDEvent(const int type, const long id, const int dir, const datetime t,
-                                 const double price, const bool historical) { }
-   void              OnConnectionEvent(const int type, const long setupId, const long obId, const int obKind,
-                                       const int dir, const long cisdId, const datetime t, const double price,
-                                       const bool historical) { }
-   void              OnNewBar(const CSMCDetector &det) { }
+   void OnDetectorEvent(const SSMCEvent &e,const CSMCDetector &det) { OnOppositeBlockRetest(e,det,false); }
+   void OnZOrderEvent(const SSMCEvent &e,const CSMCDetector &zdet) { OnOppositeBlockRetest(e,zdet,true); }
+   void OnCISDEvent(const int type,const long id,const int dir,const datetime t,
+                    const double price,const bool historical) { }
+   void OnConnectionEvent(const int type,const long setupId,const long obId,const int obKind,
+                          const int dir,const long cisdId,const datetime t,const double price,
+                          const bool historical) { }
+   void OnNewBar(const CSMCDetector &det) { }
   };
 
 #endif // SMC_OB_TRADEHOOKS_MQH

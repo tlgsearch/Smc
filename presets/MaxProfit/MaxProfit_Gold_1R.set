@@ -69,7 +69,7 @@ InpRunSelfTest=false
 InpLogLevel=1
 InpTimeframePair=2
 InpRideTrend=false
-InpCapitalGuards=false
+InpCapitalGuards=true
 
 InpGuardDailyLoss=2.0
 

@@ -7,9 +7,14 @@ Each package ships two files:
 * `<name>.cfg` - runtime profile for the on-chart panel. Type the package name in the
   panel's CONFIGURATION field and press Load.
 
-**Trading is ON in every package.** The EA places real orders once a setup confirms, so load a
-package on a demo account first, or switch Trade execution off in the panel to watch it only draw.
-Opposite-block exit is OFF because it was not part of the tested rule set.
+**Trading is ON in every package.** Every shipped `.set` preset also enables the Phase 2 capital
+protection stack: 2% daily equity loss, 4% weekly equity loss, five consecutive losses, 12% equity
+high-water stop and spread capped at 3% of R. The optional volatility guard remains off. These
+limits block new entries; the high-water stop also requests closure of the EA position. They are
+safeguards, not evidence of profitability or a guarantee against gaps, slippage or broker failure.
+
+Load packages on a demo account first, or switch Trade execution off in the panel for signal-only
+use. Opposite-block exit remains OFF because it was not part of the tested rule set.
 
 | Package | Swing | Displacement | Trend gate | Instruments |
 |---|---|---|---|---|

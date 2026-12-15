@@ -176,13 +176,13 @@ InpRideTrend=false
 
 InpCapitalGuards=true
 
-InpGuardDailyLoss=0.0
+InpGuardDailyLoss=2.0
 
-InpGuardWeeklyLoss=0.0
+InpGuardWeeklyLoss=4.0
 
-InpGuardMaxConsec=0
+InpGuardMaxConsec=5
 
-InpGuardEquityStop=0.0
+InpGuardEquityStop=12.0
 
 InpGuardSpreadPctOfR=3.0
 
