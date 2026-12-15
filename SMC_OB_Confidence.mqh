@@ -8,39 +8,32 @@
 //|  produced by the time the CISD confirms. Nothing here looks      |
 //|  forward, so the score cannot repaint.                           |
 //|                                                                  |
-//|  Phase 1 of its life is measurement only: the score is computed  |
-//|  and written to a log, and it does NOT change position size or   |
-//|  any trading decision. The weights below are a starting point,   |
-//|  to be replaced once enough live scores exist to regress against |
-//|  realised R.                                                     |
+//|  Phase 3 connects this score to a configurable confirmed-entry   |
+//|  quality gate. The weights are provisional and must be reviewed  |
+//|  against out-of-sample realised R; the score is not a guarantee. |
 //+------------------------------------------------------------------+
 #ifndef SMC_OB_CONFIDENCE_MQH
 #define SMC_OB_CONFIDENCE_MQH
 
 #include "SMC_OB_Types.mqh"
 
-//--- Weights, revision 2. Revision 1 gave 8 points to the retest index and 4 to a
-//--- liquidity sweep; across 1,164 logged setups the first was 8.00 every single
-//--- time and the second 0.00 every single time, because mitigation-stops leaves
-//--- only first retests and the sweep stage is off. Twelve points that never moved
-//--- compressed every score into a 35-74 band, so the 75 and 90 thresholds could
-//--- never be reached. Those twelve points now go to the factors that actually
-//--- vary, and both readings are still recorded raw in case the settings change.
+//--- Phase 3 weights give non-zero points to retest quality and recent liquidity
+//--- sweeps. These weights are provisional heuristics and require out-of-sample review.
 
 //--- every component kept separately, so a score can be taken apart afterwards
 struct SSMCConfidence
   {
    double            total;          // 0 .. 100
    double            trend;          // 20
-   double            quality;        // 15
-   double            impulse;        // 10
+   double            quality;        // 18
+   double            impulse;        // 12
    double            freshness;      // 10
-   double            retest;         //  8
+   double            retest;         //  4
    double            height;         //  8
-   double            fvg;            //  7
-   double            cisd;           //  7
-   double            spread;         //  6
-   double            session;        //  5
+   double            fvg;            //  8
+   double            cisd;           //  9
+   double            spread;         //  5
+   double            session;        //  2
    double            sweep;          //  4
    //--- the raw readings behind them, for the regression later
    double            trendScore;
@@ -110,7 +103,9 @@ SSMCConfidence SMC_Confidence(const SOrderBlock &ob, const double trendScore, co
    c.relStrength = ob.relStrength;
    c.bodyPct     = ob.strongestBodyPct;
    c.impulseATR  = MathAbs(ob.netMove) / atr;
-   c.ageBars     = (obPeriodSeconds > 0) ? (double)(signalTime - ob.confirmTime) / obPeriodSeconds : 0.0;
+   c.ageBars     = (ob.barsMonitored > 0 || signalTime <= ob.confirmTime || obPeriodSeconds <= 0)
+                   ? (double)ob.barsMonitored
+                   : (double)(signalTime - ob.confirmTime) / obPeriodSeconds;
    c.retestNo    = retestNo;
    c.zoneATR     = (ob.top - ob.bottom) / atr;
    c.confirmBeyondATR = (cisdLevel > 0.0) ? MathAbs(confirmPx - cisdLevel) / atr : 0.0;
@@ -123,18 +118,27 @@ SSMCConfidence SMC_Confidence(const SOrderBlock &ob, const double trendScore, co
                     ? (double)(signalTime - sweepTime) / cisdPeriodSeconds : -1.0;
 
    //--- weighted components
-   c.trend     = 25.0 * SMC_Norm(MathAbs(c.trendScore), 1.5, 3.0);
+   //--- Components now include retest quality and the freshness of a real sweep.
+   //--- All component maxima sum to 100 points.
+   c.trend     = 20.0 * SMC_Norm(MathAbs(c.trendScore), 1.5, 3.0);
    c.quality   = 18.0 * (0.6 * SMC_Norm(c.relStrength, 1.5, 3.0) + 0.4 * SMC_Norm(c.bodyPct, 55.0, 75.0));
    c.impulse   = 12.0 * SMC_Norm(c.impulseATR, 1.5, 3.0);
    c.freshness = 10.0 * (1.0 - SMC_Norm(c.ageBars, 10.0, 60.0));
-   c.height    = 10.0 * SMC_Band(c.zoneATR, 0.4, 1.2);
+   c.retest    =  4.0 * (retestNo<=1 ? 1.0 : (retestNo==2 ? 0.65 : (retestNo==3 ? 0.30 : 0.0)));
+   c.height    =  8.0 * SMC_Band(c.zoneATR, 0.4, 1.2);
+   double fvgSizeATR=(ob.atr>0.0 && ob.hasFVG && ob.fvgTop>ob.fvgBottom)
+                     ? (ob.fvgTop-ob.fvgBottom)/ob.atr : 0.0;
+   double fvgQuality=(fvgSizeATR>0.0) ? 0.5+0.5*SMC_Norm(fvgSizeATR,0.05,0.30) : 0.0;
+   c.fvg       =  8.0 * fvgQuality * (ob.fvgLate ? 0.5 : 1.0);
+   double signedCISDBeyond=(ob.dir==SMC_DIR_BULL) ? confirmPx-cisdLevel : cisdLevel-confirmPx;
+   c.confirmBeyondATR=(cisdLevel>0.0 && atr>0.0 && signedCISDBeyond>0.0) ? signedCISDBeyond/atr : 0.0;
    c.cisd      =  9.0 * SMC_Norm(c.confirmBeyondATR, 0.0, 0.3);
-   c.fvg       =  8.0 * (ob.hasFVG ? (ob.fvgLate ? 0.5 : 1.0) : 0.0);
    c.spread    =  5.0 * (1.0 - SMC_Norm(c.spreadPctOfR, 0.005, 0.03));
-   c.session   =  3.0 * SMC_SessionWeight(c.hour);
-   //--- recorded, not scored: both were constant across 1,164 setups
-   c.retest    =  0.0 * (retestNo <= 1 ? 1.0 : (retestNo == 2 ? 0.5 : 0.0));
-   c.sweep     =  0.0 * ((c.sweepAgeBars < 0.0) ? 0.0 : (c.sweepAgeBars <= 10.0 ? 1.0 : 0.6));
+   c.session   =  2.0 * SMC_SessionWeight(c.hour);
+   c.sweep     = (c.sweepAgeBars<0.0) ? 0.0 :
+                 (c.sweepAgeBars<=5.0 ? 4.0 :
+                  (c.sweepAgeBars<=10.0 ? 3.0 :
+                   (c.sweepAgeBars<=20.0 ? 1.6 : (c.sweepAgeBars<=30.0 ? 0.8 : 0.0))));
 
    c.total = c.trend + c.quality + c.impulse + c.freshness + c.retest + c.height +
              c.fvg + c.cisd + c.spread + c.session + c.sweep;
