@@ -68,7 +68,7 @@ The OB detector now retains a time-indexed record of confirmed BOS directions. A
 | 1 | BUY only | Reject SELL candidates for an isolated test run. |
 | 2 | SELL only | Reject BUY candidates for an isolated test run. |
 
-These modes make directional comparisons repeatable in Strategy Tester. They do not infer that one side is inherently better and do not automatically disable BUY or SELL in normal operation.
+These modes make directional comparisons repeatable in Strategy Tester. The EA only applies a non-BOTH value while `MQL_TESTER` is active; outside Strategy Tester the live connection forces BOTH directions. The modes do not infer that one side is inherently better and do not automatically disable BUY or SELL in normal operation.
 
 ## 7. Comparison and parameter-testing plan
 
