@@ -13,8 +13,8 @@ Make the EA fail safely when it cannot calculate account-currency risk, determin
 When **Risk % sizing** is selected, the EA now:
 
 1. Reads current account equity and computes the risk budget as `equity × riskPercent / 100`.
-2. Uses `OrderCalcProfit()` for a one-lot BUY or SELL from the proposed entry price to the actual block-edge stop. The returned loss is in the account deposit currency.
-3. Computes raw volume as `risk budget / one-lot stop loss`.
+2. Calls `OrderCalcProfit()` for the broker's minimum valid volume on the proposed BUY or SELL from entry to the actual block-edge stop. It normalizes that result to a per-lot account-currency loss. This avoids assuming that a symbol permits a 1.0-lot request.
+3. Computes raw volume as `risk budget / normalized one-lot stop loss`.
 4. Rounds volume **down** to `SYMBOL_VOLUME_STEP`.
 5. Rejects a calculated volume below `SYMBOL_VOLUME_MIN`; it does not increase it to the minimum.
 6. Recalculates the expected loss using the rounded volume and refuses the entry if that result exceeds the budget.
