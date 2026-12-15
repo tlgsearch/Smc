@@ -154,6 +154,8 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    SConnSettings s;
    live.GetSettings(s);
    s.logLevel = SMC_LOG_OFF;
+   s.decisionLog = false;       // self-test variants must not pollute the live trend-decision audit
+   s.decisionFile = "";
    int cps = PeriodSeconds(s.cisdTF);
    m_group = StringFormat("HTF %s OB -> LTF %s CISD (chart %s)", SMC_TFText(s.obTF), SMC_TFText(s.cisdTF),
                           SMC_TFText((ENUM_TIMEFRAMES)_Period));
