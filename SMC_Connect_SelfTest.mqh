@@ -687,6 +687,49 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    PrintFormat("[SMC-CONN][TEST] Structure alignment: accepted %d, rejected %d",
                structureConn.HitCount(),structureStats.structureFiltered);
 
+   //--- Optional higher-timeframe confirmation: confirm it uses a strictly higher
+   //--- timeframe and only admits candidates whose higher-timeframe score agrees.
+   ENUM_TIMEFRAMES nextHigher=PERIOD_D1;
+   if(s.obTF==PERIOD_M1) nextHigher=PERIOD_M5;
+   else if(s.obTF==PERIOD_M5) nextHigher=PERIOD_M15;
+   else if(s.obTF==PERIOD_M15 || s.obTF==PERIOD_M30) nextHigher=PERIOD_H1;
+   else if(s.obTF==PERIOD_H1) nextHigher=PERIOD_H4;
+   else if(s.obTF==PERIOD_H4) nextHigher=PERIOD_D1;
+   else if(s.obTF==PERIOD_D1) nextHigher=PERIOD_W1;
+   else if(s.obTF==PERIOD_W1) nextHigher=PERIOD_MN1;
+
+   int higherShift=iBarShift(_Symbol,nextHigher,s.windowStart,false);
+   int higherBarsAvailable=Bars(_Symbol,nextHigher);
+   int higherNeed=12+14+2;
+   if(higherShift>0 && higherBarsAvailable>higherNeed+2)
+     {
+      SConnSettings htfSettings=dirBase;
+      htfSettings.higherTrendFilter=true;
+      htfSettings.higherTrendTF=nextHigher;
+      htfSettings.higherTrendBars=12;
+      htfSettings.higherTrendATRPeriod=14;
+      htfSettings.higherTrendATRMult=1.0;
+      CSMCConnection higherConn;
+      Build(higherConn,htfSettings,stdDet,zDet,m1,n1,cr,nc,far);
+      int htfMismatch=0;
+      for(int h=0;h<higherConn.HitCount();h++)
+         if(higherConn.GetHit(h,dirHit) &&
+            (MathAbs(dirHit.higherTrendScore)<htfSettings.higherTrendATRMult ||
+             (dirHit.dir==SMC_DIR_BULL ? dirHit.higherTrendScore<=0.0 : dirHit.higherTrendScore>=0.0)))
+            htfMismatch++;
+      SConnStats htfStats;
+      higherConn.GetStats(htfStats);
+      Check(htfMismatch==0,StringFormat("higher-TF filter accepted %d weak / opposing higher-TF moves",htfMismatch));
+      Check(higherConn.HitCount()<=bothConn.HitCount(),
+            StringFormat("higher-TF filter does not add confirmations (%d vs %d)",
+                         higherConn.HitCount(),bothConn.HitCount()));
+      PrintFormat("[SMC-CONN][TEST] Higher TF %s: accepted %d, rejected %d",
+                  SMC_TFText(nextHigher),higherConn.HitCount(),htfStats.higherTrendFiltered);
+     }
+   else
+      PrintFormat("[SMC-CONN][TEST] Higher-TF confirmation test skipped: %s history not yet sufficient",
+                  SMC_TFText(nextHigher));
+
    SConnStats st, stSR, stMR;
    full.GetStats(st);
    cSRSC.GetStats(stSR);
