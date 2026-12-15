@@ -1,7 +1,8 @@
 # Guards — capital protection
 
-One preset, one guard. `Guards_Gold_Spread.set` arms the spread filter and leaves the other
-five capital-protection guards at zero.
+`Guards_Gold_Spread.set` now loads the standard Phase 2 protection stack: daily equity loss 2%,
+weekly equity loss 4%, five consecutive losses, equity high-water stop 12%, spread 3% of R,
+and volatility filtering off (0). Capital protection is enabled.
 
 ## Why only one
 
@@ -26,10 +27,10 @@ of the stop had the strongest rank relation to outcome of any factor measured. I
 when it is needed: 40 trades in 2023-24 against 4 in 2025-26, matching how much wider the
 broker's historical spread was in the earlier period.
 
-**The daily, weekly and equity stops never fired once** in 27 runs across three years. At 0.5%
-risk a 2% daily stop needs four losses inside one server day, and the worst drawdown of the three
-years was 10.3% of peak equity, just under the 12% stop. At these thresholds they are inert, not
-conservative.
+**In the previous guard implementation, the daily, weekly and equity stops never fired once** in
+27 runs across three years. That result was measured before Phase 2 changed daily and weekly
+limits to use account equity against persisted day/week starting equity. It is historical evidence,
+not a test of the new equity-based implementation.
 
 **The streak filters cost more than they saved.** Streak 3 cut the best year from +752 to +410.
 Both sit at or below no-guards over three years. The volatility filter was negative in every year
@@ -45,17 +46,24 @@ Loaded as shipped, nothing overridden but the date window:
 | 2024-25 | 20.76 | 148 | 1.004 | 13 |
 | 2025-26 | 586.26 | 141 | 1.122 | 4 |
 
-## Before you switch the others on
+## Phase 2 runtime behaviour
 
-They are catastrophe brakes, and a backtest holds no disconnection, no gap through a stop, no bad
-tick. Three years of silence is not proof they are useless. But at these values they are
-decoration — do not switch them on and believe the account is protected. Making them real means
-tightening them a long way, perhaps a 1% daily stop and a 7% equity stop, and that is a trade
-between protection and participation that no backtest can settle. It is yours to make.
+Daily and weekly loss protection now compare **current account equity** (including floating P/L)
+with the saved equity baseline at the start of the broker server day/week. Once a period limit is
+breached, new entries remain blocked until the next period even if equity later recovers. The
+five-loss streak pauses entries until the next server day. The 12% high-water stop latches a halt
+and requests that this EA's chart-symbol/magic position be closed; failed close attempts remain
+pending and are retried until the position is confirmed closed. The spread guard reads the live
+ask/bid tick and refuses the entry when the spread exceeds 3% of the entry-to-stop distance.
+
+The 2023–2026 historical table above is from the previous implementation and does not validate
+these changed behaviours. Re-run the guard breach, restart and failed-close cases in MT5 before
+relying on them. These limits are safeguards, not guarantees against gaps, slippage, disconnection
+or broker failure.
 
 ## Every other preset
 
-All 15 shipped presets now carry the eight guard keys with `InpCapitalGuards=false`, so their
-behaviour is unchanged. The keys are written out explicitly because a preset that omits an input
-lets the tester fall back to whatever it last remembered, which has silently changed results in
-this project before.
+All 39 shipped `.set` presets now carry the guard keys with `InpCapitalGuards=true` and the Phase 2
+standard thresholds (the volatility filter remains off). The keys are written out explicitly so
+a preset cannot silently inherit an old value from a previous Strategy Tester run. These preset
+changes alter protection behaviour and must be included in Phase 2 regression testing.
