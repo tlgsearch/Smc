@@ -354,6 +354,8 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
 
    //--- 4. Single / Multi RETEST x Single / Multi CISD
    SConnSettings base = s;
+   base.directionMode = SMC_TEST_BOTH; // component tests compare both sides, independent of the live tester switch
+   base.decisionLog = false;
    base.useStandard = true;
    base.useZOrder   = true;
    SConnSettings srsc = base, srmc = base, mrsc = base, mrmc = base;
