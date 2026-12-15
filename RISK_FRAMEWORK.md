@@ -511,8 +511,8 @@ execution through a gap, terminal disconnection or broker outage.
 
 | Guard | Phase 2 runtime rule | Default |
 | --- | --- | --- |
-| Daily equity loss | Block new entries when current account equity falls to the limit below persisted server-day start equity. Floating P/L counts; breach remains latched until next server day. | 2% |
-| Weekly equity loss | Same calculation from persisted broker server-week start equity; breach remains latched until next server week. | 4% |
+| Daily equity loss | Block new entries when current account equity falls to the limit below the saved baseline for the active server day. Floating P/L counts; breach remains latched until next server day. | 2% |
+| Weekly equity loss | Same calculation from the saved baseline for the active broker server week; breach remains latched until next server week. | 4% |
 | Consecutive losses | Block entries after N consecutive losing closes until the next server day. The count persists across restarts. | 5 |
 | Equity protection | Latch a halt and request closure of this EA's chart-symbol/magic position after equity falls below the persisted peak by this amount. Retry close until confirmed. | 12% |
 | Spread filter | Use live ask/bid spread; block if spread is greater than this share of entry-to-stop distance. Missing tick data blocks entry while the guard is enabled. | 3% of R |
