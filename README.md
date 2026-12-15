@@ -70,10 +70,10 @@ Use the presets. They carry the timeframes and thresholds that work, so you are 
 guessing at forty inputs on day one. `Best set/` holds the recommended one; there is also one
 per market in `presets/`.
 
-**Every preset ships with trade execution on**, so the EA places real orders as soon as a
-setup confirms. Switch **Trade execution** off in the panel to watch it draw without trading,
-and test on a demo account before a live one. Dropped on a chart without loading a preset, the
-EA starts with execution off.
+**Every preset ships with trade execution on**, and the built-in `InpEnableTrading` input is
+also on by default. The EA can therefore send orders as soon as a setup confirms. Switch
+**Trade execution** off in the panel for signal-only use, and validate on a demo account before
+even considering a live account. Never assume that attaching the EA without a preset disables trading.
 
 ## What it does
 
@@ -86,13 +86,16 @@ if the higher timeframe is trending the same way.
 | Entry | Market, when the CISD confirms inside a retested block |
 | Stop | The far side of the block |
 | Target | 1:1 by default, changeable |
-| Size | Fixed lots (0.01), or a set percent of equity risked on the stop |
-| Exposure | One position at a time |
+| Size | Fixed lots, or equity-risk sizing calculated with `OrderCalcProfit()` at the stop |
+| Exposure | One position or active order at a time per symbol and magic number |
+| Protection | Enabled by default: daily 2%, weekly 4%, 5 consecutive losses, 12% equity peak stop, and spread 3% of R |
 
-| Protection | Optional refusals before any new trade, off by default |
+Risk-sized lots are rounded down to the broker volume step. If the money-risk or margin
+calculation fails, the EA refuses the order instead of falling back to fixed lots. The broker
+fill is counted only when a deal and filled volume are confirmed.
 
-Everything above except the protection guards is switchable from the on-chart panel, no
-inputs window needed.
+Trade controls remain available on the chart. Protection thresholds are configured in the EA
+Inputs under **Capital Protection** and their active state and limits are shown in the chart status.
 
 **Signal only?** An entry alert announces every confirmed setup with its entry, stop and
 target the moment it appears. It works with execution switched off, so you can leave the
@@ -153,29 +156,30 @@ Three extras, each its own switch, all off by default.
 <details>
 <summary><b>Capital protection</b></summary>
 
-Six hard limits that run before a new trade is opened. Each one is a refusal, never a
-smaller trade: it either lets the setup through or skips it. The entry alert still fires
-when a guard refuses, so you keep hearing what the EA saw while it stands down.
+Capital protection is **ON by default** and is enabled in every shipped `.set` preset.
+These controls run before a new trade. The loss and spread limits refuse the entry; the equity
+high-water stop also requests that the EA position be closed. Protection does not reduce lot
+size — it allows the setup through or blocks it.
 
-All off until you set `Capital protection` to true in the inputs. These are inputs only,
-not panel switches.
+| Guard | Default | Behaviour |
+| --- | ---: | --- |
+| Daily equity loss | 2% | Blocks new entries for the rest of the broker server day after equity falls this far from day-start equity. Floating loss counts. |
+| Weekly equity loss | 4% | Blocks new entries for the rest of the broker server week after equity falls this far from week-start equity. Floating loss counts. |
+| Consecutive losses | 5 | Blocks new entries until the next server day after five consecutive losing closes. Configure with `InpGuardMaxConsec`. |
+| Equity high-water stop | 12% | Requests a close of this EA position and latches a halt after equity falls this far below its persisted peak. |
+| Spread | 3% of R | Refuses entry when the live ask/bid spread exceeds 3% of the entry-to-stop distance. |
+| Volatility | Off (0) | Optional ATR(14) spike filter. When configured, missing ATR data blocks new entries until data is ready. |
 
-| Guard | Input | What it does |
-| --- | --- | --- |
-| **Spread** | `InpGuardSpreadPctOfR` | Skips the trade when the spread is too large a share of the stop distance. **The one we recommend.** |
-| Daily loss | `InpGuardDailyLoss` | No new trades for the rest of the server day once it is down that much |
-| Weekly loss | `InpGuardWeeklyLoss` | The same for the broker's week |
-| Losing streak | `InpGuardMaxConsec` | Pauses until the next day after N losses in a row |
-| Equity stop | `InpGuardEquityStop` | Closes the open trade and stops, that far below the equity peak |
-| Volatility | `InpGuardVolSpike` | Skips the trade when ATR is far above its own average |
+Daily and weekly limits are latched until their next server period, even if equity later
+recovers. The equity-stop halt persists across terminal restarts; if a close request fails,
+the EA keeps retrying until the position is confirmed closed. The chart status line displays
+the guard state and configured thresholds. Settings are under **Capital Protection** in EA
+Inputs, not chart-panel switches.
 
-Ready to use: `presets/Guards/Guards_Gold_Spread.set` arms the spread guard and leaves the
-rest at zero. Why only that one, with the measurements behind it:
-[presets/Guards/README.md](presets/Guards/README.md).
-
-A word on the other five. They are catastrophe brakes, and at the default thresholds they
-are far too loose to fire in normal trading - so switching them on does not protect the
-account by itself. Tighten them on purpose, or leave them at zero.
+The thresholds are protective limits, not evidence that the strategy is profitable. They must
+be tested on the intended broker and account. The previous research found that several limits
+rarely fired under its historical settings, so Phase 2 requires new tester checks for breaches,
+restarts and close failures. See [presets/Guards/README.md](presets/Guards/README.md).
 
 </details>
 
@@ -194,7 +198,7 @@ profiles (`.cfg`).
 | `SMC_5_Safest` | Fewer trades, smaller drawdown |
 | `SMC_SYM_*` | One symbol and timeframe pair each |
 | **`Best set/`** | **The recommended starting point, and the EA's own defaults** |
-| `Guards/` | Capital protection, spread guard armed |
+| `Guards/` | Capital protection enabled with daily, weekly, streak, equity and spread limits |
 | `RiskPercent/`, `MaxProfit/`, `H1M5/`, `SuperFast/` | Gold, by what each is tuned for |
 
 Full tables: [presets/PACKAGES.md](presets/PACKAGES.md) and
