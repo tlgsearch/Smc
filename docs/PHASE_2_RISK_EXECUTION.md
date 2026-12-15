@@ -61,9 +61,11 @@ The master `InpCapitalGuards` setting is now **true by default**. The same is en
 | Spread | 3% of R | Refuses new entry when live ask/bid spread exceeds 3% of entry-to-stop distance. |
 | Volatility | Off (0) | Optional ATR spike filter. If enabled, unavailable ATR data blocks new entries until enough data is available. |
 
-Daily and weekly breaches are latched until their next period even if equity recovers in the meantime. The equity high-water halt persists across terminal restarts and is manually cleared. State is stored in terminal Global Variables keyed with account login, magic number and symbol; a fallback reads the previous key format to carry over existing state where available.
+Daily and weekly breaches are latched until their next period even if equity recovers in the meantime. On first initialization in an already-running day or week, the baseline is the account equity at that initialization; it is refreshed on the first tick after each server-period rollover and persisted across restarts. Thus, installing or enabling protection halfway through a period starts measuring from that point rather than reconstructing earlier same-day drawdown.
 
-The high-water stop only asks the execution layer to close the EA position on the current chart symbol/magic. This is not a portfolio-wide multi-symbol liquidation manager. The account equity measurement itself reflects the account equity value, including floating exposure elsewhere on the account.
+State is stored in terminal Global Variables with account login, magic number and a short symbol hash in the key. The prior guard keys did not include account login, so they are deliberately not imported: carrying an unscoped key into a different account could transfer an old halt or loss counter to the wrong account. The new account-scoped state starts from current equity on the first initialization.
+
+Each chart-symbol/magic instance has its own baseline and consecutive-loss counter while reading account equity. This is not a central portfolio-level risk manager: separate symbol instances do not share one common period baseline or losing-streak ledger. The high-water stop requests closure only of the EA position on that chart symbol/magic; it does not liquidate other symbols or other EAs.
 
 ## 5. Visibility and configuration
 
