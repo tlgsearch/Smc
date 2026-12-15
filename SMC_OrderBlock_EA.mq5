@@ -26,6 +26,7 @@
 #include "SMC_OB_Visual.mqh"
 #include "SMC_OB_Panel.mqh"
 #include "SMC_OB_Confidence.mqh"
+#include "SMC_OB_Decision.mqh"
 #include "SMC_OB_TradeHooks.mqh"
 #include "SMC_OB_Guards.mqh"
 #include "SMC_OB_SelfTest.mqh"
@@ -61,7 +62,7 @@ input bool                       InpEnableBull         = true;                  
 input bool                       InpEnableBear         = true;                  // Detect bearish OBs
 input int                        InpExtendBars         = 20;                    // OB extension (bars right of last bar)
 input int                        InpMaxActivePerDir    = 10;                    // Max active OBs per direction
-input int                        InpMaxAgeBars         = 0;                     // Expire OB after N bars (0 = never)
+input int                        InpMaxAgeBars         = 0;                     // Expire OB after N monitored bars (0 = never)
 input ENUM_SMC_OVERLAP_MODE      InpOverlapMode        = SMC_OVERLAP_SKIP_NEW;  // Overlapping zones
 input double                     InpOverlapPct         = 50.0;                  // Overlap threshold (% of smaller zone)
 
@@ -131,6 +132,22 @@ input bool                       InpRideTrend          = false;                 
 input bool                       InpEntryAlert         = true;                  // Entry alert with entry / SL / TP, works with trading off (panel default)
 input bool                       InpConfidenceLog      = true;                  // Score every confirmed setup and log it (does not change any decision)
 input string                     InpConfidenceFile     = "SMC_Confidence.csv";   // Confidence log file, in the common Files folder
+input group "=== Entry Quality Control ==="
+input double                     InpMinConfidenceScore  = 75.0;                  // Reject confirmed setups below this 0..100 score (0 = off)
+input double                     InpQualityMinRelStrength = 1.5;                 // Minimum OB displacement relative strength (0 = off)
+input double                     InpQualityMinBodyPct   = 55.0;                  // Minimum strongest displacement candle body % (0 = off)
+input double                     InpQualityMinImpulseATR = 2.5;                  // Minimum net displacement in ATR (0 = off)
+input double                     InpQualityMaxZoneATR   = 1.5;                   // Maximum OB height in ATR (0 = off)
+input int                        InpQualityMaxOBAgeBars = 60;                    // Maximum OB age allowed for entries in OB-timeframe bars (0 = unlimited)
+input int                        InpQualityMaxRetests   = 2;                     // Maximum OB retest number eligible for entry (0 = unlimited)
+input double                     InpQualityMinCISDBeyondATR = 0.05;               // Minimum directional CISD close-through in OB ATR (0 = off)
+input bool                       InpQualityRequireFVG   = false;                 // Require a valid FVG in the displacement leg
+input double                     InpQualityMinFVGSizeATR = 0.05;                  // Minimum FVG size in OB ATR when required
+input bool                       InpQualityRejectLateFVG = false;                // Reject FVG linked after OB confirmation
+input bool                       InpQualityRequireSweep = false;                 // Require a confirmed liquidity sweep
+input int                        InpQualityMaxSweepAgeBars = 10;                 // Maximum sweep age in CISD bars (0 = unlimited)
+input bool                       InpDecisionLog         = true;                  // Record every accepted/rejected confirmed signal
+input string                     InpDecisionFile        = "SMC_Decisions.csv";   // Entry decision audit in the common Files folder
 input string                     InpResultFile         = "SMC_Results.csv";      // Closed-trade results with their scores, in the common Files folder
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
 input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
@@ -431,6 +448,33 @@ void BuildCISDSettings(SCISDSettings &s)
    s.logLevel          = InpLogLevel;
   }
 
+void BuildQualitySettings(SSMCQualitySettings &s)
+  {
+   ZeroMemory(s);
+   s.minConfidence       = InpMinConfidenceScore;
+   s.minRelativeStrength = InpQualityMinRelStrength;
+   s.minBodyPct          = InpQualityMinBodyPct;
+   s.minImpulseATR       = InpQualityMinImpulseATR;
+   s.maxZoneATR          = InpQualityMaxZoneATR;
+   s.maxOBAgeBars        = InpQualityMaxOBAgeBars;
+   s.maxRetests          = InpQualityMaxRetests;
+   s.minCISDBeyondATR    = InpQualityMinCISDBeyondATR;
+   s.requireFVG          = InpQualityRequireFVG;
+   s.minFVGSizeATR       = InpQualityMinFVGSizeATR;
+   s.rejectLateFVG       = InpQualityRejectLateFVG;
+   s.requireSweep        = InpQualityRequireSweep;
+   s.maxSweepAgeBars     = InpQualityMaxSweepAgeBars;
+  }
+
+string EntryQualityStatusText(void)
+  {
+   return StringFormat("Entry quality: score >= %.0f | OB age <= %d | retests <= %s | FVG %s | sweep %s",
+                       InpMinConfidenceScore,InpQualityMaxOBAgeBars,
+                       InpQualityMaxRetests>0 ? IntegerToString(InpQualityMaxRetests) : "any",
+                       InpQualityRequireFVG ? "required" : "optional",
+                       InpQualityRequireSweep ? "required" : "optional");
+  }
+
 void BuildCISDVisualSettings(SCISDVisualSettings &v)
   {
    SSMCPanelState p;
@@ -500,6 +544,13 @@ bool ValidateInputs(void)
    if(InpExtendBars < 0)                                  err += "OB extension must be >= 0. ";
    if(InpMaxActivePerDir < 1 || InpMaxActivePerDir > 200) err += "Max active OBs must be 1..200. ";
    if(InpMaxAgeBars < 0)                                  err += "OB age must be >= 0. ";
+   if(InpQualityMaxOBAgeBars < 0)                         err += "Entry OB age must be >= 0. ";
+   if(InpMinConfidenceScore < 0.0 || InpMinConfidenceScore > 100.0) err += "Minimum confidence must be 0..100. ";
+   if(InpQualityMinRelStrength < 0.0 || InpQualityMinBodyPct < 0.0 || InpQualityMinBodyPct > 100.0 ||
+      InpQualityMinImpulseATR < 0.0 || InpQualityMaxZoneATR < 0.0) err += "Entry-quality OB/displacement thresholds are invalid. ";
+   if(InpQualityMaxRetests < 0 || InpQualityMaxRetests > 100) err += "Maximum entry retests must be 0..100. ";
+   if(InpQualityMinCISDBeyondATR < 0.0 || InpQualityMinFVGSizeATR < 0.0 ||
+      InpQualityMaxSweepAgeBars < 0) err += "Entry-quality CISD/FVG/sweep thresholds must be >= 0. ";
    if(InpOverlapPct < 0.0 || InpOverlapPct > 100.0)       err += "Overlap % must be 0..100. ";
    if(InpFVGMinATR < 0.0)                                 err += "FVG min size must be >= 0. ";
    if(InpScanDepth < 100)                                 err += "Scan depth must be >= 100. ";
@@ -589,6 +640,7 @@ int OnInit(void)
      {
       CSMCSelfTest test;
       test.Run(s, InpSelfTestBars);
+      SMC_RunQualityDecisionSelfTest();
       SMC_RunPanelTests(g_draw);
      }
 
@@ -992,8 +1044,8 @@ void UpdatePanelStatus(void)
       return;
    int nb = g_detector.LiveCount(SMC_DIR_BULL);
    int ns = g_detector.LiveCount(SMC_DIR_BEAR);
-   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\n%s\n%s",
-                                  nb,ns,TradeStatusText(),g_guard.Status()));
+   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\n%s\n%s\n%s",
+                                  nb,ns,TradeStatusText(),g_guard.Status(),EntryQualityStatusText()));
   }
 
 //+------------------------------------------------------------------+
@@ -1501,39 +1553,55 @@ void ProcessConnection(void)
 //+------------------------------------------------------------------+
 void TradeConfirmedSetup(const SConnEvent &e)
   {
-   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog)
-      return;                          // not trading, not alerting, not scoring: nothing to do
+   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog && !InpDecisionLog)
+      return;
    SOrderBlock ob;
-   int idx = g_detector.FindById(e.obId);
-   bool found = (idx >= 0 && g_detector.GetOB(idx, ob));
+   int idx=g_detector.FindById(e.obId);
+   bool found=(idx>=0 && g_detector.GetOB(idx,ob));
+   SSMCConfidence conf;
+   ZeroMemory(conf);
+   SSMCQualityDecision decision;
+   ZeroMemory(decision);
    if(!found)
      {
-      PrintFormat("[SMC-TRADE] confirmed setup skipped: Order Block #%I64d not found", e.obId);
+      decision.accepted=false;
+      decision.reasons="confirmed setup references an Order Block that is no longer available";
+      PrintFormat("[SMC-QUALITY] REJECT OB #%I64d %s: %s",e.obId,
+                  e.dir==SMC_DIR_BULL ? "BUY" : "SELL",decision.reasons);
+      if(InpDecisionLog)
+         SMC_QualityDecisionLog(InpDecisionFile,e.obId,e.dir,e.time,conf,decision);
       return;
      }
-   //--- Score the setup for measurement. Phase 1: logged, never acted on, so the
-   //--- weights can be fitted against realised R before they touch position size.
-   double setupScore = 0.0;
+
+   double entryPx=(e.dir==SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol,SYMBOL_ASK)
+                                        : SymbolInfoDouble(_Symbol,SYMBOL_BID);
+   double stopPx=(e.dir==SMC_DIR_BULL) ? ob.bottom : ob.top;
+   double riskPx=MathAbs(entryPx-stopPx);
+   double tpPx=(e.dir==SMC_DIR_BULL) ? entryPx+riskPx*InpTargetRR : entryPx-riskPx*InpTargetRR;
+
+   conf=SMC_Confidence(ob,e.trendScore,e.retestNo,e.cisdLevel,e.price,e.sweepTime,e.time,riskPx,
+                       PeriodSeconds(g_obTF),PeriodSeconds(g_cisdTF));
+
+   if(InpConfidenceLog)
      {
-      double entryPx = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
-                                               : SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      double stopPx  = (e.dir == SMC_DIR_BULL) ? ob.bottom : ob.top;
-      double riskPx  = MathAbs(entryPx - stopPx);
-      SSMCConfidence conf = SMC_Confidence(ob, e.trendScore, e.retestNo, e.cisdLevel, e.price,
-                                           e.sweepTime, e.time, riskPx,
-                                           PeriodSeconds(g_obTF), PeriodSeconds(g_cisdTF));
-      setupScore = conf.total;
-      if(InpConfidenceLog)
-         PrintFormat("[SMC-SCORE] OB #%I64d %s %s", e.obId,
-                     e.dir == SMC_DIR_BULL ? "BUY" : "SELL", SMC_ConfidenceText(conf));
-      if(InpConfidenceLog && StringLen(InpConfidenceFile) > 0)
-        {
-         double tpPx = (e.dir == SMC_DIR_BULL) ? entryPx + riskPx * InpTargetRR
-                                               : entryPx - riskPx * InpTargetRR;
-         SMC_ConfidenceLog(InpConfidenceFile, conf, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
-        }
+      PrintFormat("[SMC-SCORE] OB #%I64d %s %s",e.obId,
+                  e.dir==SMC_DIR_BULL ? "BUY" : "SELL",SMC_ConfidenceText(conf));
+      if(StringLen(InpConfidenceFile)>0)
+         SMC_ConfidenceLog(InpConfidenceFile,conf,e.obId,e.dir,e.time,entryPx,stopPx,tpPx);
      }
-   g_trade.OnSignal(e.dir, ob.top, ob.bottom, e.obId, e.cisdId, setupScore);
+
+   SSMCQualitySettings quality;
+   BuildQualitySettings(quality);
+   bool accepted=SMC_EvaluateEntryQuality(ob,conf,e.dir,e.cisdLevel,e.price,e.sweepTime,quality,decision);
+   PrintFormat("[SMC-QUALITY] %s OB #%I64d %s | score %.1f / minimum %.1f | %s",
+               accepted ? "ACCEPT" : "REJECT",e.obId,
+               e.dir==SMC_DIR_BULL ? "BUY" : "SELL",conf.total,InpMinConfidenceScore,decision.reasons);
+   if(InpDecisionLog)
+      SMC_QualityDecisionLog(InpDecisionFile,e.obId,e.dir,e.time,conf,decision);
+
+   if(!accepted)
+      return;                         // rejected candidates never reach the order engine
+   g_trade.OnSignal(e.dir,ob.top,ob.bottom,e.obId,e.cisdId,conf.total);
   }
 
 //+------------------------------------------------------------------+
@@ -1937,6 +2005,19 @@ string BuildInputSnapshot(void)
    s += "input.ConnWarmupBars=" + IntegerToString(InpConnWarmupBars) + "\r\n";
    s += "input.ConnMaxRetests=" + IntegerToString(InpConnMaxRetests) + "\r\n";
    s += "input.PanelMaxHeight=" + IntegerToString(InpPanelMaxHeight) + "\r\n";
+   s += "input.MinConfidenceScore=" + DoubleToString(InpMinConfidenceScore, 1) + "\r\n";
+   s += "input.QualityMinRelStrength=" + DoubleToString(InpQualityMinRelStrength, 2) + "\r\n";
+   s += "input.QualityMinBodyPct=" + DoubleToString(InpQualityMinBodyPct, 1) + "\r\n";
+   s += "input.QualityMinImpulseATR=" + DoubleToString(InpQualityMinImpulseATR, 2) + "\r\n";
+   s += "input.QualityMaxZoneATR=" + DoubleToString(InpQualityMaxZoneATR, 2) + "\r\n";
+   s += "input.QualityMaxOBAgeBars=" + IntegerToString(InpQualityMaxOBAgeBars) + "\r\n";
+   s += "input.QualityMaxRetests=" + IntegerToString(InpQualityMaxRetests) + "\r\n";
+   s += "input.QualityMinCISDBeyondATR=" + DoubleToString(InpQualityMinCISDBeyondATR, 3) + "\r\n";
+   s += "input.QualityRequireFVG=" + IntegerToString(InpQualityRequireFVG ? 1 : 0) + "\r\n";
+   s += "input.QualityMinFVGSizeATR=" + DoubleToString(InpQualityMinFVGSizeATR, 3) + "\r\n";
+   s += "input.QualityRejectLateFVG=" + IntegerToString(InpQualityRejectLateFVG ? 1 : 0) + "\r\n";
+   s += "input.QualityRequireSweep=" + IntegerToString(InpQualityRequireSweep ? 1 : 0) + "\r\n";
+   s += "input.QualityMaxSweepAgeBars=" + IntegerToString(InpQualityMaxSweepAgeBars) + "\r\n";
    return s;
   }
 

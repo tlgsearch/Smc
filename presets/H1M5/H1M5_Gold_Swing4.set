@@ -86,3 +86,20 @@ InpGuardEquityStop=12.0
 InpGuardSpreadPctOfR=3.0
 InpGuardVolSpike=0.0
 InpGuardVolAvgBars=200
+
+; Phase 3 entry quality defaults
+InpMinConfidenceScore=75.0
+InpQualityMinRelStrength=1.5
+InpQualityMinBodyPct=55.0
+InpQualityMinImpulseATR=2.5
+InpQualityMaxZoneATR=1.5
+InpQualityMaxOBAgeBars=60
+InpQualityMaxRetests=2
+InpQualityMinCISDBeyondATR=0.05
+InpQualityRequireFVG=false
+InpQualityMinFVGSizeATR=0.05
+InpQualityRejectLateFVG=false
+InpQualityRequireSweep=false
+InpQualityMaxSweepAgeBars=10
+InpDecisionLog=true
+InpDecisionFile=SMC_Decisions.csv

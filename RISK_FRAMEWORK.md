@@ -732,3 +732,8 @@ that the first year lost money in every one. Position sizing and take profit cha
 you make when the edge is present and how much you lose when it is not. They do not create
 edge. A regime filter that keeps the EA flat during a year like 2023-24 would be worth more
 than every model above combined, and nothing in this document attempts that.
+
+
+## Phase 3 — Entry quality gate
+
+The confidence score is now an entry filter rather than a measurement-only value. A confirmed candidate must pass the configured score, OB strength/body/displacement, OB height/age, retest, directional CISD close-through and optional FVG/sweep requirements before `OnSignal()` is called. Each live confirmed candidate is recorded as ACCEPT or REJECT with the reason in the decision audit CSV. Retest quality and recent liquidity sweep now receive non-zero score weight. The revised weights are provisional heuristics and must be evaluated against out-of-sample realised R; they are not probabilities or a guarantee of trading performance.
