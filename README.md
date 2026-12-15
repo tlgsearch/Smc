@@ -175,8 +175,10 @@ recovers. If protection is first installed partway through a day or week, its ba
 from equity when the guard initializes; it is not back-calculated from earlier same-period
 activity. Each chart-symbol/magic instance keeps its own baseline and losing-streak counter.
 The equity-stop halt persists across terminal restarts; if a close request fails, the EA keeps
-retrying until the position is confirmed closed. The chart status line displays the guard state
-and configured thresholds. Settings are under **Capital Protection** in EA Inputs, not
+retrying until the position is confirmed closed. To manually re-arm after a high-water halt, press
+F3 in MT5, delete this EA instance's Global Variable entries ending in `_halted` and `_peak`, then
+reinitialize the EA; its peak resets to current equity. The chart status line displays the guard
+state and configured thresholds. Settings are under **Capital Protection** in EA Inputs, not
 chart-panel switches.
 
 The thresholds are protective limits, not evidence that the strategy is profitable. They must
