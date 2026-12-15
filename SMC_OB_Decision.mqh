@@ -224,7 +224,7 @@ void SMC_RunQualityDecisionSelfTest(void)
    if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BEAR,100.0,100.2,TimeCurrent()-120,s,d)) pass++;
    else { fail++; Print("[SMC-DECISION][TEST] wrong-side bearish CISD close accepted"); }
 
-   PrintFormat("[SMC-DECISION][TEST] %s: %d passed, %d failed",("[SMC-DECISION][TEST] %s: %d passed, %d failed",
+   PrintFormat("[SMC-DECISION][TEST] %s: %d passed, %d failed",
                fail==0 ? "ALL PASSED" : "FAILURES",pass,fail);
   }
 
