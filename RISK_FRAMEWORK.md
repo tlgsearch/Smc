@@ -50,10 +50,11 @@ trendScore   = (close − close[trendBars]) / ATR(14)  signed, already in the en
 All models answer one question: how many lots for this trade. The money form is always
 
 ```
-oneLotLoss = -OrderCalcProfit(orderType, symbol, 1.0, entry, stop)
-rawLots    = riskMoney / oneLotLoss
-lots       = minVolume + floor((rawLots - minVolume) / volumeStep) × volumeStep
-             (only when rawLots >= minVolume)
+referenceLoss = -OrderCalcProfit(orderType, symbol, minVolume, entry, stop)
+oneLotLoss    = referenceLoss / minVolume
+rawLots       = riskMoney / oneLotLoss
+lots          = minVolume + floor((rawLots - minVolume) / volumeStep) × volumeStep
+                (only when rawLots >= minVolume)
 
 finalStopLoss = -OrderCalcProfit(orderType, symbol, lots, entry, stop)
 require finalStopLoss <= riskMoney
@@ -84,12 +85,13 @@ riskMoney = equity × riskPct            typical riskPct = 0.005 … 0.01
 per 0.01 move. riskMoney = 75. valuePerPointPerLot = 1.00. lots = 75 / 1340 = 0.056 → 0.05
 after rounding to the lot step.
 
-**Phase 2 MQL5 implementation.** `CSMCTradeEngine::OnSignal` estimates the one-lot loss at
-the proposed entry and block-edge stop using `OrderCalcProfit(ORDER_TYPE_BUY/SELL, ...)`, which
-returns the result in the account deposit currency. It divides the account-equity risk budget by
-that loss, rounds the result **down** to `SYMBOL_VOLUME_STEP`, and refuses the trade if the
-rounded volume is below `SYMBOL_VOLUME_MIN`. It then recalculates the loss at the selected volume
-and refuses any volume that exceeds the budget. `OrderCalcMargin()` is a separate preflight;
+**Phase 2 MQL5 implementation.** `CSMCTradeEngine::OnSignal` calls `OrderCalcProfit()` at
+the broker's minimum valid volume for the proposed entry and block-edge stop, then normalizes
+that result to a one-lot account-currency loss. It divides the account-equity risk budget by
+that normalized loss, rounds the result **down** on the broker's minimum-anchored volume-step
+grid, and refuses the trade if the rounded volume is below `SYMBOL_VOLUME_MIN`. It then
+recalculates the loss at the selected volume and refuses any volume that exceeds the budget.
+`OrderCalcMargin()` is a separate preflight;
 calculation failure or insufficient margin blocks the order. The implementation reserves 10% of
 free margin. It does not silently substitute fixed lots when risk sizing fails. A filled price can
 differ from the preflight price, so actual fill risk is recalculated and logged.
