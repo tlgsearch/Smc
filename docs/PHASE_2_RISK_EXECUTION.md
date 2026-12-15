@@ -124,3 +124,12 @@ For any test that deliberately creates losses or margin failures, use a demo or 
 **MT5 regression / failure-path tests:** not yet run in this environment.
 
 Do not merge or deploy this branch as a live-trading release until MetaEditor compilation succeeds and the above Strategy Tester/demo checks have been reviewed. Phase 3 should begin only after Phase 2's execution and protection tests pass.
+
+
+## 9. Manual daily / weekly lock reset
+
+The control panel now provides separate **Reset Daily Lock** and **Reset Weekly Lock** buttons under **Manual Risk Protection Reset**. Each action displays a confirmation dialog before changing state.
+
+On confirmation, only the selected period is re-armed: its baseline is set to current account equity, its realised-period accumulator is cleared, and its sticky loss-lock flag is cleared. The action is timestamped and the equity baseline is written to the MT5 Journal and persisted terminal Global Variables. The configured daily/weekly percentage is not modified. The other period remains untouched.
+
+The manual reset is refused if the master capital-protection setting is off, the guard is not initialized, equity is invalid, or the independent high-water halt is active. These buttons do not clear the consecutive-loss control, do not close or modify positions, and cannot clear the 12% high-water stop. The high-water stop remains a separate manual recovery procedure.
