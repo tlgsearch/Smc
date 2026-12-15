@@ -163,8 +163,8 @@ size — it allows the setup through or blocks it.
 
 | Guard | Default | Behaviour |
 | --- | ---: | --- |
-| Daily equity loss | 2% | Blocks new entries for the rest of the broker server day after equity falls this far from day-start equity. Floating loss counts. |
-| Weekly equity loss | 4% | Blocks new entries for the rest of the broker server week after equity falls this far from week-start equity. Floating loss counts. |
+| Daily equity loss | 2% | Blocks new entries for the rest of the broker server day after equity falls this far from the saved period baseline. Floating loss counts. |
+| Weekly equity loss | 4% | Blocks new entries for the rest of the broker server week after equity falls this far from the saved period baseline. Floating loss counts. |
 | Consecutive losses | 5 | Blocks new entries until the next server day after five consecutive losing closes. Configure with `InpGuardMaxConsec`. |
 | Equity high-water stop | 12% | Requests a close of this EA position and latches a halt after equity falls this far below its persisted peak. |
 | Spread | 3% of R | Refuses entry when the live ask/bid spread exceeds 3% of the entry-to-stop distance. |
