@@ -11,7 +11,7 @@ The existing trend filter is not hardcoded to H1. It uses the selected Order Blo
 \[
 \mathrm{TrendScore}=
 \frac{\mathrm{Close}_{t}-\mathrm{Close}_{t-L}}{\mathrm{ATR}_{P}}
-$
+\]
 
 where (L) is `InpTrendBars` and (P) is the independently configurable `InpTrendATRPeriod`. ATR is the simple average of true range over the selected period. The candidate passes the original filter only when the absolute score meets `InpTrendATRMult` and the sign agrees with the candidate direction.
 
