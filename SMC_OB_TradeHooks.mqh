@@ -133,10 +133,14 @@ private:
          mn<=0.0 || mx<mn || step<=0.0)
          return 0.0;
 
+      if(lots<mn-1e-9)
+         return 0.0;
       double capped=MathMin(lots,mx);
-      double units=MathFloor(capped/step+1e-10);
-      double v=NormalizeDouble(units*step,VolumeDigits(step));
-      if(v<mn-1e-9 || v>mx+1e-9)
+      // Anchor the step grid at the broker's minimum volume so non-0.01
+      // minimum/step combinations remain valid without ever rounding up.
+      double units=MathFloor((capped-mn)/step+1e-10);
+      double v=NormalizeDouble(mn+units*step,VolumeDigits(step));
+      if(v<mn-1e-9 || v>mx+1e-9 || v>lots+1e-9)
          return 0.0;
       return v;
      }
