@@ -362,6 +362,8 @@ private:
                                const double fallbackRisk,const long obId,const double score)
      {
       m_openPosId=0;
+      m_openRiskPrice=0.0;
+      m_partialDone=false;
       if(deal>0 && HistoryDealSelect(deal))
          m_openPosId=(long)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
 
@@ -1184,10 +1186,11 @@ public:
            }
          else if(step>0.0 && minVol>0.0)
            {
-            double closeVol=NormalizeDouble(MathFloor(volume*m_partialPercent/100.0/step+1e-10)*step,
-                                            VolumeDigits(step));
-            double remain=volume-closeVol;
-            if(closeVol<minVol-1e-9 || remain<minVol-1e-9)
+            double closeVol=NormLotsDown(volume*m_partialPercent/100.0);
+            double remain=NormalizeDouble(volume-closeVol,VolumeDigits(step));
+            double validRemain=NormLotsDown(remain);
+            if(closeVol<minVol-1e-9 || remain<minVol-1e-9 ||
+               validRemain<=0.0 || MathAbs(validRemain-remain)>step*1e-6)
               {
                m_partialDone=true;
                LogManagement("PARTIAL_SKIPPED","broker volume cannot be split into valid parts",
@@ -1415,8 +1418,12 @@ public:
          m_last=StringFormat("opposite-block close not confirmed: %u (%s)",
                              m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
          Print("[SMC-TRADE] ",m_last);
+         LogManagement("OPPOSITE_BLOCK_EXIT_FAILED",m_trade.ResultRetcodeDescription(),ticket,
+                       posDir,0.0,0.0,0.0,0.0,0.0);
          return false;
         }
+      LogManagement("OPPOSITE_BLOCK_EXIT","confirmed retest of new opposite OB",ticket,
+                    posDir,0.0,0.0,0.0,0.0,0.0);
       m_closed++;
       m_last=StringFormat("closed %s on retested opposite %s #%I64d",
                           posDir==SMC_DIR_BULL ? "BUY" : "SELL",
