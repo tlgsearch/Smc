@@ -96,16 +96,24 @@ The script reports a second-broker comparison and OHLC regime analysis as additi
 
 ## Running the analysis
 
-1. Run the baseline and improved EA tests in MT5 and save each test's detailed report and closed-trade export.
-2. For the improved EA, use a unique InpResultFile for each run and remove any prior file before starting. The ledger schema is now richer and includes direction and cost components.
-3. Normalize each run to the column schema in trade_results_template.csv. The improved EA's SMC_Results.csv output already uses this schema; baseline MT5 detailed exports must be mapped to the same fields. Do not fill unknown fees/costs with invented values.
-4. Add one row per tester run to run_manifest_template.csv. Each baseline/improved pair must share one pair_id; include the exact source commit and full tester/cost settings.
-5. Run from the repository root:
+1. Compile and run the frozen original baseline and improved EA tests in MT5. Save each test's detailed report and exact tester settings.
+2. The frozen original baseline does not have the Phase 2–5 per-position result ledger. For baseline runs only, use the Phase 6 diagnostic exporter without changing strategy rules:
+   - Copy `research/phase6/SMC_Phase6_Ledger.mqh` beside the original `SMC_OrderBlock_EA.mq5`.
+   - Add `#include "SMC_Phase6_Ledger.mqh"` with the other includes.
+   - Add `input string InpPhase6LedgerFile = "SMC_Phase6_Baseline.csv";` in the inputs.
+   - At the beginning of `OnDeinit`, before the other cleanup calls, add:
+     `if(MQLInfoInteger(MQL_TESTER)) SMC_Phase6ExportTradeLedger(InpPhase6LedgerFile,InpMagic,g_obTF);`
+   - This exporter only reads completed history deals; it does not change entry, stop, target, sizing or exit decisions. Record the instrumented baseline source hash in the manifest. Keep the underlying baseline strategy revision fixed.
+   - Give every run a unique output filename. The exporter overwrites an existing file with the same name.
+3. For improved Phase 2–5 runs, use a unique `InpResultFile` for each run and remove any prior file before starting. The enhanced ledger already includes direction, original stop risk and cost components.
+4. Normalize each run to the column schema in `trade_results_template.csv`. The improved EA's result output already uses this schema; baseline exporter output uses the same header. If a broker posts commission/fees as separate non-position balance deals, reconcile those charges from the detailed MT5 report and deal export before setting `costs_verified=yes`. Do not invent unknown cost or risk values.
+5. Add one row per tester run to `run_manifest_template.csv`. Each baseline/improved pair must share one `pair_id`; include the exact source commit, instrumented source hash, MetaEditor build and full tester/cost settings.
+6. Run from the repository root:
 
-   python research/phase6_validation.py --manifest research/phase6/run_manifest.csv --out research/phase6/output --bars research/phase6/ohlc_bars.csv --max-oos-drawdown-pct 20
+   `python research/phase6_validation.py --manifest research/phase6/run_manifest.csv --out research/phase6/output --bars research/phase6/ohlc_bars.csv --max-oos-drawdown-pct 20`
 
-   Replace 20 with the drawdown budget approved before testing. Omit --bars only when OHLC export is unavailable; the report will mark regime analysis unavailable.
-6. Inspect REPORT.md, all generated CSVs, validation_status.json and the original MT5 reports. Resolve data warnings and rerun after correcting them.
+   Replace 20 with the drawdown budget approved before testing. Omit `--bars` only when OHLC export is unavailable; the report will mark regime analysis unavailable.
+7. Inspect `REPORT.md`, all generated CSVs, `validation_status.json` and the original MT5 reports. Resolve data warnings and rerun after correcting them.
 
 ## Existing research that must not be misrepresented
 
