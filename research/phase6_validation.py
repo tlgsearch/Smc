@@ -276,6 +276,8 @@ def main():
     im["max_drawdown_pct"]=worst_run_dd(imp,deposits)
     bm["max_drawdown_pct"]=worst_run_dd(base,deposits)
     xau=[x for x in imp if x["symbol"].upper().startswith("XAU")]
+    xau_buy=[x for x in xau if x["direction"]=="BUY"]
+    xau_sell=[x for x in xau if x["direction"]=="SELL"]
     buy=[x for x in imp if x["direction"]=="BUY"];sell=[x for x in imp if x["direction"]=="SELL"]
     po=[x for x in pairs if x["period_role"]=="out_of_sample"]
     better=[x for x in po if x["delta_expectancy_r"]>0]
@@ -293,6 +295,8 @@ def main():
       "cost_models_verified":{"pass":costs,"detail":"tester model, spread, commission and slippage documented for every run"},
       "minimum_improved_oos_trades":{"pass":len(imp)>=a.min_oos_trades,"actual":len(imp),"required":a.min_oos_trades},
       "separate_xauusd_oos_sample":{"pass":len(xau)>=a.min_xau_oos_trades,"actual":len(xau),"required":a.min_xau_oos_trades},
+      "xauusd_buy_and_sell_sample":{"pass":len(xau_buy)>=a.min_direction_trades and len(xau_sell)>=a.min_direction_trades,
+        "buy":len(xau_buy),"sell":len(xau_sell),"required_each":a.min_direction_trades},
       "both_directions_have_sample":{"pass":len(buy)>=a.min_direction_trades and len(sell)>=a.min_direction_trades,"buy":len(buy),"sell":len(sell),"required_each":a.min_direction_trades},
       "positive_improved_oos_expectancy":{"pass":bool(imp) and im["expectancy_r"]>0,"expectancy_r":im["expectancy_r"]},
       "improved_oos_profit_factor_above_one":{"pass":bool(imp) and im["profit_factor"]>1,"profit_factor":im["profit_factor"]},
@@ -322,6 +326,7 @@ def main():
     lines=["# Phase 6 — Backtesting and Strategy Validation","",f"**Status: {verdict}**","",
       "Generated from the run manifest and imported closed-trade exports; no trades are simulated.","",
       "| Metric | Baseline | Improved Phase 2–5 |","|---|---:|---:|",
+      "| PF is calculated on realized R; money PF and per-run money results are in the CSV exports. | | |",
       f"| Trades | {bm['trades']} | {im['trades']} |",f"| Win rate | {bm['win_rate_pct']:.2f}% | {im['win_rate_pct']:.2f}% |",
       f"| Profit factor | {bm['profit_factor']:.3f} | {im['profit_factor']:.3f} |",
       f"| Expectancy | {bm['expectancy_r']:.4f} R | {im['expectancy_r']:.4f} R |",
@@ -331,7 +336,7 @@ def main():
     for k,v in checks.items():
         detail=", ".join(f"{a}={b}" for a,b in v.items() if a!="pass")
         lines.append(f"| {k} | {'PASS' if v['pass'] else 'NOT MET'} | {detail} |")
-    lines += ["","## XAUUSD and direction","",f"XAUUSD OOS trades: {len(xau)}; BUY OOS trades: {len(buy)}; SELL OOS trades: {len(sell)}.",
+    lines += ["","## XAUUSD and direction","",f"XAUUSD OOS trades: {len(xau)} (BUY {len(xau_buy)}, SELL {len(xau_sell)}); all-symbol BUY OOS trades: {len(buy)}; SELL: {len(sell)}.",
       "See buy_sell_comparison.csv for per-symbol, per-run and per-direction results.","",
       "Net currency P/L in this pooled table is the sum across independent tester runs, not a combined live-portfolio curve.","",
       "## Additional evidence","","See paired_comparison.csv, calendar_year_comparison.csv, walk_forward_comparison.csv, parameter_sensitivity.csv, broker_comparison.csv, and market_regime_comparison.csv.","",
