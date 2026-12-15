@@ -134,14 +134,15 @@ input string                     InpConfidenceFile     = "SMC_Confidence.csv";  
 input string                     InpResultFile         = "SMC_Results.csv";      // Closed-trade results with their scores, in the common Files folder
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
 input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
-input bool                       InpCapitalGuards      = false;                 // Capital protection: hard refusals before any new trade (input only, no panel switch)
-input double                     InpGuardDailyLoss     = 2.0;                   // Guard: stop for the day after this loss, % of day-start equity (0 = off)
-input double                     InpGuardWeeklyLoss    = 4.0;                   // Guard: stop for the week after this loss, % of week-start equity (0 = off)
-input int                        InpGuardMaxConsec     = 5;                     // Guard: pause until the next day after this many losses in a row (0 = off)
-input double                     InpGuardEquityStop    = 12.0;                  // Guard: flatten and halt this far below the equity peak, % (0 = off)
-input double                     InpGuardSpreadPctOfR  = 3.0;                   // Guard: refuse when the spread exceeds this share of the stop, % (0 = off)
-input double                     InpGuardVolSpike      = 0.0;                   // Guard: refuse when ATR(14) exceeds this multiple of its average (0 = off)
-input int                        InpGuardVolAvgBars    = 200;                   // Guard: bars in that ATR average
+input group "=== Capital Protection ==="
+input bool                       InpCapitalGuards      = true;                  // Master protection switch (ON by default)
+input double                     InpGuardDailyLoss     = 2.0;                   // Stop new trades after day-start equity drawdown reaches this % (0 = off)
+input double                     InpGuardWeeklyLoss    = 4.0;                   // Stop new trades after week-start equity drawdown reaches this % (0 = off)
+input int                        InpGuardMaxConsec     = 5;                     // Pause new trades until next server day after this many consecutive losses (0 = off)
+input double                     InpGuardEquityStop    = 12.0;                  // Close this EA position and halt below this % from equity peak (0 = off)
+input double                     InpGuardSpreadPctOfR  = 3.0;                   // Refuse when live spread exceeds this % of entry-to-stop distance (0 = off)
+input double                     InpGuardVolSpike      = 0.0;                   // Refuse when ATR(14) exceeds this multiple of its average (0 = off)
+input int                        InpGuardVolAvgBars    = 200;                   // Bars used by the ATR average
 input long                       InpMagic              = 20260928;              // Magic number
 input int                        InpSlippage           = 20;                    // Max slippage (points)
 
@@ -504,6 +505,10 @@ bool ValidateInputs(void)
    if(InpScanDepth < 100)                                 err += "Scan depth must be >= 100. ";
    if(InpMaxBOSDrawn < 0)                                 err += "Max BOS markers must be >= 0. ";
    if(!InpEnableBull && !InpEnableBear)                   err += "Enable at least one OB direction. ";
+   if(!InpRiskPercentMode && InpLots<=0.0)                  err += "Fixed lot size must be > 0. ";
+   if(InpRiskPercentMode && (InpRiskPercent<=0.0 || InpRiskPercent>10.0)) err += "Risk percentage must be > 0 and <= 10. ";
+   if(InpGuardDailyLoss<0.0 || InpGuardWeeklyLoss<0.0 || InpGuardEquityStop<0.0 || InpGuardSpreadPctOfR<0.0 || InpGuardVolSpike<0.0) err += "Capital protection thresholds must be >= 0. ";
+   if(InpGuardMaxConsec<0 || InpGuardVolAvgBars<20)        err += "Consecutive-loss limit must be >= 0 and volatility average bars must be >= 20. ";
    if(err != "")
      {
       Print("[SMC-OB] Invalid inputs: ", err);
@@ -653,8 +658,10 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick(void)
   {
-   g_guard.Update();                   // day / week rollover, equity peak, equity stop
-   g_trade.FlattenIfAsked();           // carry out an equity-stop flatten
+   g_guard.Update();                   // sticky daily/weekly equity limits and high-water stop
+   g_trade.RefreshPendingOrder();
+   g_trade.SyncPositionTracking();     // recover/reconcile position state before close accounting
+   g_trade.FlattenIfAsked();           // carry out an equity-stop flatten; retry until confirmed
    g_trade.RecordClosedTrade();        // write the result of a trade that just closed
    g_trade.ManageOpenPosition();       // break-even stop, if armed
    g_trade.RideOpenPosition(g_detector);   // opposite-block target, if riding
@@ -678,6 +685,11 @@ void OnTick(void)
 //+------------------------------------------------------------------+
 void OnTimer(void)
   {
+   g_guard.Update();
+   g_trade.RefreshPendingOrder();
+   g_trade.SyncPositionTracking();
+   g_trade.FlattenIfAsked();
+   g_trade.RecordClosedTrade();
    if(InpEnableCISD && !ConnActive())
       ProcessCISD();
    if(!g_scanned && !TryInitialScan())
@@ -924,13 +936,7 @@ void HandleEvents(void)
 //+------------------------------------------------------------------+
 string TradeStatusText(void)
   {
-   if(!g_trade.IsEnabled())
-      return "";
-   return StringFormat("     TRADING %.2f lots %s%s (%d sent%s)", g_trade.Lots(),
-                       g_trade.RideTrend() ? "ride" : StringFormat("1:%.1f", g_trade.TargetRR()),
-                       g_trade.BreakEven() ? StringFormat(" BE %d", g_trade.BreakEvenPoints()) : "",
-                       g_trade.Sent(),
-                       g_trade.Closed() > 0 ? StringFormat(", %d closed", g_trade.Closed()) : "");
+   return g_trade.StatusText();
   }
 
 //+------------------------------------------------------------------+
@@ -959,7 +965,8 @@ void UpdatePanelStatus(void)
       return;
    int nb = g_detector.LiveCount(SMC_DIR_BULL);
    int ns = g_detector.LiveCount(SMC_DIR_BEAR);
-   g_panel.SetStatus(StringFormat("Live OBs:  %d bull  |  %d bear%s", nb, ns, TradeStatusText()));
+   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\\n%s\\n%s",
+                                  nb,ns,TradeStatusText(),g_guard.Status()));
   }
 
 //+------------------------------------------------------------------+
