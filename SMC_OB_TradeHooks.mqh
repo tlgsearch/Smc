@@ -245,28 +245,58 @@ private:
       ENUM_ORDER_TYPE ot=OrderTypeForDir(dir);
       double allowed=free*0.90; // retain a 10% free-margin reserve
       int digits=VolumeDigits(step);
-      for(int attempt=0; attempt<10000 && v>=mn-1e-9; attempt++)
+      long maxUnits=(long)MathFloor((v-mn)/step+1e-10);
+      if(maxUnits<0)
+         return false;
+
+      // Confirm minimum-volume margin first. If this cannot fit, no larger
+      // volume can fit under the same symbol/account margin model.
+      double minMargin=0.0;
+      ResetLastError();
+      if(!OrderCalcMargin(ot,_Symbol,mn,price,minMargin) ||
+         !MathIsValidNumber(minMargin) || minMargin<0.0)
         {
+         PrintFormat("[SMC-TRADE] OrderCalcMargin failed at minimum volume (error %d); refusing entry",
+                     GetLastError());
+         return false;
+        }
+      if(minMargin>allowed)
+        {
+         PrintFormat("[SMC-TRADE] insufficient free margin: minimum volume requires %.2f; reserve is %.2f",
+                     minMargin,allowed);
+         return false;
+        }
+
+      // Binary-search the highest broker-valid volume step that fits the
+      // reserve. This is bounded even when a symbol uses tiny volume steps.
+      long low=0;
+      long high=maxUnits;
+      while(low<high)
+        {
+         long mid=low+(high-low+1)/2;
+         double candidate=NormalizeDouble(mn+(double)mid*step,digits);
          double need=0.0;
          ResetLastError();
-         if(!OrderCalcMargin(ot,_Symbol,v,price,need) || !MathIsValidNumber(need) || need<0.0)
+         if(!OrderCalcMargin(ot,_Symbol,candidate,price,need) ||
+            !MathIsValidNumber(need) || need<0.0)
            {
-            PrintFormat("[SMC-TRADE] OrderCalcMargin failed (error %d); refusing entry",GetLastError());
+            PrintFormat("[SMC-TRADE] OrderCalcMargin failed during volume search (error %d); refusing entry",
+                        GetLastError());
             return false;
            }
          if(need<=allowed)
-           {
-            fitted=NormalizeDouble(v,digits);
-            return (fitted>=mn-1e-9);
-           }
-         double next=NormalizeDouble(v-step,digits);
-         if(next>=v-1e-10)
-            break;
-         v=next;
+            low=mid;
+         else
+            high=mid-1;
         }
-      PrintFormat("[SMC-TRADE] insufficient free margin: even minimum volume cannot fit within %.2f reserve",
-                  allowed);
-      return false;
+
+      fitted=NormalizeDouble(mn+(double)low*step,digits);
+      if(fitted>requested+1e-9 || fitted<mn-1e-9)
+        {
+         fitted=0.0;
+         return false;
+        }
+      return true;
      }
 
    bool FilledRetcode(const bool apiOk) const
