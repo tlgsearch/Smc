@@ -522,10 +522,14 @@ execution through a gap, terminal disconnection or broker outage.
 | News | Not implemented. | Off |
 
 Daily and weekly baselines, realized trade counters, consecutive-loss count, equity peak and
-halt state are persisted in terminal Global Variables using account login, magic number and
-symbol in the key. Historical state keys from the prior implementation are read as a one-time
-fallback for upgrade continuity. The high-water halt is manually cleared; daily and weekly
-halts roll over at their next server periods.
+halt state are persisted in terminal Global Variables using account login, magic number and a
+short symbol hash in the key. If protection is first initialized during an active day or week,
+the baseline is the current account equity at initialization; it resets on the first tick after
+the next broker server-period boundary. Each chart-symbol/magic instance has its own baseline
+and streak counter, so this is not a central multi-symbol portfolio guard. Older unscoped keys
+are not migrated because they did not include account login and could leak state between
+accounts. The high-water halt is manually cleared; daily and weekly halts roll over at their
+next server periods.
 
 ### Runtime decision order (simplified)
 
