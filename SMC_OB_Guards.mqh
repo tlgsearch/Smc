@@ -433,6 +433,42 @@ public:
       Persist();
      }
 
+   // Manual period re-arm: only the selected period is rebased. The configured
+   // percentage limit and the independent high-water stop are never changed.
+   bool ResetDailyLossLock(void)
+     {
+      if(!m_ready || !m_on || m_halted)
+         return false;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
+      m_dayStart=DayOf(TimeCurrent());
+      m_dayStartEquity=equity;
+      m_dayRealised=0.0;
+      m_dayHalted=false;
+      Persist();
+      PrintFormat("[SMC-GUARD][MANUAL RESET] daily lock reset at %s; equity baseline %.2f; configured daily limit %.2f%% unchanged",
+                  TimeToString(TimeCurrent(),TIME_DATE|TIME_SECONDS),equity,m_dailyPct);
+      return true;
+     }
+
+   bool ResetWeeklyLossLock(void)
+     {
+      if(!m_ready || !m_on || m_halted)
+         return false;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
+      m_weekStart=WeekOf(TimeCurrent());
+      m_weekStartEquity=equity;
+      m_weekRealised=0.0;
+      m_weekHalted=false;
+      Persist();
+      PrintFormat("[SMC-GUARD][MANUAL RESET] weekly lock reset at %s; equity baseline %.2f; configured weekly limit %.2f%% unchanged",
+                  TimeToString(TimeCurrent(),TIME_DATE|TIME_SECONDS),equity,m_weeklyPct);
+      return true;
+     }
+
    void ClearHalt(void)
      {
       if(!m_halted)
