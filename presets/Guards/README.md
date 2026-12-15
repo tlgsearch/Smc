@@ -58,8 +58,12 @@ and requests that this EA's chart-symbol/magic position be closed; failed close 
 pending and are retried until the position is confirmed closed. State is stored separately by
 account, magic number and chart symbol. The prior unscoped Global Variable keys are not imported
 because they did not identify the account and could carry a halt across accounts. Each chart
-instance therefore starts a new baseline on first upgrade initialization. The spread guard reads
-the live ask/bid tick and refuses the entry when the spread exceeds 3% of the entry-to-stop distance.
+instance therefore starts a new baseline on first upgrade initialization. To manually re-arm
+after a high-water halt, press F3 in MT5, delete this EA instance's Global Variable entries ending
+in `_halted` and `_peak`, then reinitialize the EA; the peak resets to current equity. Leave
+period baselines and streak variables intact unless you intend to reset those controls too. The
+spread guard reads the live ask/bid tick and refuses the entry when the spread exceeds 3% of the
+entry-to-stop distance.
 
 The 2023–2026 historical table above is from the previous implementation and does not validate
 these changed behaviours. Re-run the guard breach, restart and failed-close cases in MT5 before
