@@ -126,12 +126,12 @@ void SMC_QualityDecisionLog(const string file,const long obId,const int dir,
       return;
      }
    if(FileSize(h)==0)
-      FileWrite(h,"time","symbol","ob_id","direction","decision","reason","score","score_band",
+      FileWrite(h,"time","symbol","ob_id","direction","quality_decision","reason","score","score_band",
                 "ob_age_bars","relative_strength","body_pct","impulse_atr","zone_atr","retest_no",
                 "fvg_size_atr","cisd_beyond_atr","sweep_age_bars");
    FileSeek(h,0,SEEK_END);
    FileWrite(h,TimeToString(signalTime,TIME_DATE|TIME_SECONDS),_Symbol,obId,
-             dir==SMC_DIR_BULL ? "BUY" : "SELL",d.accepted ? "ACCEPT" : "REJECT",d.reasons,
+             dir==SMC_DIR_BULL ? "BUY" : "SELL",d.accepted ? "QUALITY_ACCEPT" : "QUALITY_REJECT",d.reasons,
              DoubleToString(c.total,1),SMC_ConfidenceBand(c.total),DoubleToString(d.ageBars,1),
              DoubleToString(c.relStrength,3),DoubleToString(c.bodyPct,2),DoubleToString(c.impulseATR,3),
              DoubleToString(d.zoneATR,3),c.retestNo,DoubleToString(d.fvgSizeATR,3),
