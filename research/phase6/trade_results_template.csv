@@ -1,0 +1,1 @@
+open_time,close_time,broker_company,broker_server,account_currency,symbol,ob_timeframe,direction,entry_volume,entry_price,exit_price,initial_risk_price,risk_money,gross_profit,commission,swap,fees,net_profit,realised_r,ob_id,score
