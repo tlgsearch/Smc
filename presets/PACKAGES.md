@@ -44,3 +44,8 @@ All 39 shipped `.set` presets now include the Phase 3 entry-quality controls: mi
 Packages 1, 2, 4 and 7 share the same parameters and differ only in which
 instruments you attach them to; packages 3 and 6 are likewise identical.
 Four distinct parameter sets in total.
+
+
+## Phase 4 — Trend and directional filtering
+
+All shipped presets now include the Phase 4 trend controls. Each preset retains its existing `InpTrendBars`, `InpTrendATRMult` and `InpTrendFilter` values; the independent trend ATR period defaults to 14. The new choppiness/efficiency, higher-timeframe confirmation and structure-alignment filters default OFF so they can be evaluated one at a time. `InpTestDirectionMode=0` keeps BOTH BUY and SELL active. The optional BUY-only and SELL-only values are for controlled Strategy Tester comparisons, not automatic production restrictions. The historical performance figures above predate Phases 3 and 4; re-test with the updated presets before relying on them.

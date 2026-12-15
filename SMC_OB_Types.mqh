@@ -81,6 +81,14 @@ enum ENUM_SMC_LOG_LEVEL
    SMC_LOG_VERBOSE = 2           // Verbose (includes every rejection reason)
   };
 
+//--- Optional directional restriction for isolated Strategy Tester runs.
+enum ENUM_SMC_TEST_DIRECTION
+  {
+   SMC_TEST_BOTH = 0,            // Keep BUY and SELL candidates
+   SMC_TEST_BUY_ONLY = 1,        // Allow BUY candidates only
+   SMC_TEST_SELL_ONLY = 2        // Allow SELL candidates only
+  };
+
 //--- Life-cycle of an Order Block
 enum ENUM_SMC_OB_STATE
   {

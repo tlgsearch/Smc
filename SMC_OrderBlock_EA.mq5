@@ -122,6 +122,19 @@ input group "=== Trading ==="
 input bool                       InpTrendFilter        = true;                  // Trend filter: only CISDs with the OB-timeframe trend
 input int                        InpTrendBars          = 20;                    // Trend filter: OB candles measured
 input double                     InpTrendATRMult       = 2.5;                   // Trend filter: displacement needed, in ATR
+input int                        InpTrendATRPeriod     = 14;                    // Trend filter: independent ATR period
+input bool                       InpTrendUseEfficiency = false;                 // Reject choppy price paths using directional efficiency
+input double                     InpTrendMinEfficiency = 0.25;                  // Minimum abs(net move)/sum(abs(close changes)), 0..1
+input bool                       InpHigherTrendConfirm = false;                 // Require an additional higher-timeframe directional confirmation
+input ENUM_TIMEFRAMES            InpHigherTrendTF      = PERIOD_CURRENT;        // PERIOD_CURRENT = next higher TF above the selected OB TF
+input int                        InpHigherTrendBars    = 12;                    // Higher-TF trend lookback
+input int                        InpHigherTrendATRPeriod = 14;                  // Higher-TF ATR period
+input double                     InpHigherTrendATRMult = 1.0;                   // Minimum directional higher-TF move in ATR
+input bool                       InpStructureAlignment = false;                 // Require latest confirmed OB-timeframe BOS direction to agree
+input ENUM_SMC_TEST_DIRECTION    InpTestDirectionMode = SMC_TEST_BOTH;          // Strategy Tester: BOTH, BUY only, SELL only
+input bool                       InpTrendDecisionLog   = true;                  // Log every CISD trend decision, including rejects
+input string                     InpTrendDecisionFile  = "SMC_Trend_Decisions.csv"; // Directional filter audit in Common Files
+
 input bool                       InpEnableTrading      = true;                 // Execute trades (panel default)
 input double                     InpLots               = 0.01;                  // Lot size, when risk sizing is off (panel default)
 input bool                       InpRiskPercentMode    = false;                 // Size from equity risk instead of fixed lots (panel default)
@@ -277,6 +290,13 @@ double PanelInputFingerprint(const SSMCPanelState &d)
    f += StringFormat("|%d|%d|%d|%d|%d|%d|%d|%d",
                      d.oppExit, d.swingLength, d.maxOBToBOSBars, d.maxActivePerDir,
                      d.fvgMode, d.mitigationMode, d.invalidationMode, d.overlapMode);
+   f += "|" + IntegerToString(InpTrendBars) + "|" + DoubleToString(InpTrendATRMult,2);
+   f += "|" + IntegerToString(InpTrendATRPeriod) + "|" + IntegerToString(InpTrendUseEfficiency ? 1 : 0);
+   f += "|" + DoubleToString(InpTrendMinEfficiency,2) + "|" + IntegerToString(InpHigherTrendConfirm ? 1 : 0);
+   f += "|" + IntegerToString((int)InpHigherTrendTF) + "|" + IntegerToString(InpHigherTrendBars);
+   f += "|" + IntegerToString(InpHigherTrendATRPeriod) + "|" + DoubleToString(InpHigherTrendATRMult,2);
+   f += "|" + IntegerToString(InpStructureAlignment ? 1 : 0) + "|" + IntegerToString((int)InpTestDirectionMode);
+   f += "|" + IntegerToString(InpTrendDecisionLog ? 1 : 0) + "|" + InpTrendDecisionFile;
    //--- cheap positional checksum: any edited character moves it
    double h = 0.0;
    for(int i = 0; i < StringLen(f); i++)
@@ -544,6 +564,14 @@ bool ValidateInputs(void)
    if(InpExtendBars < 0)                                  err += "OB extension must be >= 0. ";
    if(InpMaxActivePerDir < 1 || InpMaxActivePerDir > 200) err += "Max active OBs must be 1..200. ";
    if(InpMaxAgeBars < 0)                                  err += "OB age must be >= 0. ";
+   if(InpTrendBars < 1 || InpTrendBars > 1000 || InpTrendATRPeriod < 1 || InpTrendATRPeriod > 500)
+      err += "Trend lookback / ATR period are invalid. ";
+   if(InpTrendATRMult < 0.0 || InpTrendMinEfficiency < 0.0 || InpTrendMinEfficiency > 1.0)
+      err += "Trend threshold / efficiency are invalid. ";
+   if(InpHigherTrendBars < 1 || InpHigherTrendBars > 1000 || InpHigherTrendATRPeriod < 1 ||
+      InpHigherTrendATRPeriod > 500 || InpHigherTrendATRMult < 0.0)
+      err += "Higher-timeframe trend settings are invalid. ";
+
    if(InpQualityMaxOBAgeBars < 0)                         err += "Entry OB age must be >= 0. ";
    if(InpMinConfidenceScore < 0.0 || InpMinConfidenceScore > 100.0) err += "Minimum confidence must be 0..100. ";
    if(InpQualityMinRelStrength < 0.0 || InpQualityMinBodyPct < 0.0 || InpQualityMinBodyPct > 100.0 ||
@@ -610,6 +638,8 @@ int OnInit(void)
    if(g_persistPanel)
       GlobalVariableSet(fpKey, fpNow);
    SyncTimeframesFromPanel();          // OB / CISD timeframes come from the panel state
+   if(!ValidateDirectionalInputs())
+      return INIT_PARAMETERS_INCORRECT;
 
    SSMCSettings s;
    BuildSettings(s);
@@ -1044,8 +1074,8 @@ void UpdatePanelStatus(void)
       return;
    int nb = g_detector.LiveCount(SMC_DIR_BULL);
    int ns = g_detector.LiveCount(SMC_DIR_BEAR);
-   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\n%s\n%s\n%s",
-                                  nb,ns,TradeStatusText(),g_guard.Status(),EntryQualityStatusText()));
+   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\n%s\n%s\n%s\n%s",
+                                  nb,ns,TradeStatusText(),g_guard.Status(),EntryQualityStatusText(),DirectionalStatusText()));
   }
 
 //+------------------------------------------------------------------+
@@ -1311,6 +1341,68 @@ bool ConnActive(void)
    return p.connect;
   }
 
+ENUM_TIMEFRAMES ResolveHigherTrendTF(void)
+  {
+   if(InpHigherTrendTF!=PERIOD_CURRENT)
+      return InpHigherTrendTF;
+   switch(g_obTF)
+     {
+      case PERIOD_M1:  return PERIOD_M5;
+      case PERIOD_M5:  return PERIOD_M15;
+      case PERIOD_M15: return PERIOD_H1;
+      case PERIOD_M30: return PERIOD_H1;
+      case PERIOD_H1:  return PERIOD_H4;
+      case PERIOD_H4:  return PERIOD_D1;
+      case PERIOD_D1:  return PERIOD_W1;
+      case PERIOD_W1:  return PERIOD_MN1;
+      default:         return PERIOD_D1;
+     }
+  }
+
+bool ValidateDirectionalInputs(void)
+  {
+   if(InpTrendBars<1 || InpTrendBars>1000 || InpTrendATRPeriod<1 || InpTrendATRPeriod>500)
+     {
+      Print("[SMC-TREND] Trend lookback must be 1..1000 and trend ATR period 1..500.");
+      return false;
+     }
+   if(InpTrendATRMult<0.0 || InpTrendMinEfficiency<0.0 || InpTrendMinEfficiency>1.0)
+     {
+      Print("[SMC-TREND] Trend ATR threshold must be >= 0 and efficiency must be 0..1.");
+      return false;
+     }
+   if(InpHigherTrendBars<1 || InpHigherTrendBars>1000 ||
+      InpHigherTrendATRPeriod<1 || InpHigherTrendATRPeriod>500 || InpHigherTrendATRMult<0.0)
+     {
+      Print("[SMC-TREND] Higher-timeframe lookback / ATR settings are invalid.");
+      return false;
+     }
+   if((int)InpTestDirectionMode<(int)SMC_TEST_BOTH ||
+      (int)InpTestDirectionMode>(int)SMC_TEST_SELL_ONLY)
+     {
+      Print("[SMC-TREND] Invalid BUY / SELL testing mode.");
+      return false;
+     }
+   if(InpHigherTrendConfirm && PeriodSeconds(ResolveHigherTrendTF())<=PeriodSeconds(g_obTF))
+     {
+      PrintFormat("[SMC-TREND] Higher timeframe %s must be greater than the OB timeframe %s.",
+                  SMC_TFText(ResolveHigherTrendTF()),SMC_TFText(g_obTF));
+      return false;
+     }
+   return true;
+  }
+
+string DirectionalStatusText(void)
+  {
+   string mode=(!MQLInfoInteger(MQL_TESTER) || InpTestDirectionMode==SMC_TEST_BOTH) ? "BUY + SELL" :
+               (InpTestDirectionMode==SMC_TEST_BUY_ONLY ? "BUY only (tester)" : "SELL only (tester)");
+   string htf=InpHigherTrendConfirm ? SMC_TFText(ResolveHigherTrendTF()) : "OFF";
+   return StringFormat("Directional: %s | OB trend %s (%d bars / %.2f ATR) | efficiency %s | HTF %s | structure %s",
+                       mode,InpTrendFilter ? "ON" : "OFF",InpTrendBars,InpTrendATRMult,
+                       InpTrendUseEfficiency ? DoubleToString(InpTrendMinEfficiency,2) : "OFF",
+                       htf,InpStructureAlignment ? "ON" : "OFF");
+  }
+
 void BuildConnSettings(SConnSettings &s, const datetime windowStart)
   {
    SSMCPanelState p;
@@ -1327,8 +1419,21 @@ void BuildConnSettings(SConnSettings &s, const datetime windowStart)
    s.stopOnMitigation = p.mitStopsCISD;
    s.trendFilter      = p.trendFilter;
    s.trendBars        = InpTrendBars;
-   s.trendATRMult     = p.trendGate;       // the panel owns the threshold at runtime
-   s.trendATRPeriod   = InpATRPeriod;
+   s.trendATRMult     = p.trendGate;       // panel-adjustable baseline threshold
+   s.trendATRPeriod   = InpTrendATRPeriod;
+   s.chopFilter       = InpTrendUseEfficiency;
+   s.minTrendEfficiency = InpTrendMinEfficiency;
+   s.higherTrendFilter = InpHigherTrendConfirm;
+   s.higherTrendTF    = ResolveHigherTrendTF();
+   s.higherTrendBars  = InpHigherTrendBars;
+   s.higherTrendATRMult = InpHigherTrendATRMult;
+   s.higherTrendATRPeriod = InpHigherTrendATRPeriod;
+   s.structureFilter  = InpStructureAlignment;
+   // The BUY-only / SELL-only restriction is strictly a Strategy Tester control.
+   // Outside the tester, live operation always evaluates both directions.
+   s.directionMode    = MQLInfoInteger(MQL_TESTER) ? InpTestDirectionMode : SMC_TEST_BOTH;
+   s.decisionLog      = InpTrendDecisionLog;
+   s.decisionFile     = InpTrendDecisionFile;
    s.mitigationMode   = p.mitigationMode;     // same level as the OB detector (Touch / 50% / Full)
    SCISDSettings cs;
    BuildCISDSettings(cs);              // same CISD rules and panel switches as standalone CISD
@@ -1472,9 +1577,27 @@ bool TryConnScan(void)
    //--- OB-timeframe candles for the trend filter (same window the detectors scanned)
    MqlRates obh[];
    ArraySetAsSeries(obh, true);
-   int nob = CopyRates(_Symbol, g_obTF, 1, InpTrendBars + InpATRPeriod + 5 + InpScanDepth, obh);
+   int nob = CopyRates(_Symbol, g_obTF, 1, InpTrendBars + InpTrendATRPeriod + 5 + InpScanDepth, obh);
    if(nob > 0)
       g_conn.ProcessOBWindow(obh, nob);
+   if(eff.higherTrendFilter)
+     {
+      MqlRates htr[];
+      ArraySetAsSeries(htr,true);
+      int hshift=iBarShift(_Symbol,eff.higherTrendTF,ws,false);
+      int hcount=(hshift>0) ? MathMin(Bars(_Symbol,eff.higherTrendTF)-1,
+                                    hshift+eff.higherTrendBars+eff.higherTrendATRPeriod+10) : 0;
+      int nh=(hcount>0) ? CopyRates(_Symbol,eff.higherTrendTF,1,hcount,htr) : 0;
+      if(nh<eff.higherTrendBars+eff.higherTrendATRPeriod+2)
+        {
+         PrintFormat("[SMC-CONN] Waiting for closed %s trend history: %d bars available, %d required",
+                     SMC_TFText(eff.higherTrendTF),nh,
+                     eff.higherTrendBars+eff.higherTrendATRPeriod+2);
+         g_conn.Reset();
+         return false;
+        }
+      g_conn.ProcessHigherTrendWindow(htr,nh);
+     }
    g_conn.ProcessM1Window(m1, n1, hz);
    g_conn.ProcessCISDWindow(cr, nc, hz);
    g_conn.SetHistoricalMode(false);
@@ -1531,8 +1654,33 @@ void ProcessConnection(void)
          changed = true;
      }
 
+   bool higherTrendOK=true;
+   SConnSettings trendSettings;
+   g_conn.GetSettings(trendSettings);
+   if(trendSettings.higherTrendFilter)
+     {
+      datetime lastHigher=iTime(_Symbol,trendSettings.higherTrendTF,1);
+      if(lastHigher>g_conn.LastHigherTrendTime())
+        {
+         int hshift=iBarShift(_Symbol,trendSettings.higherTrendTF,g_conn.LastHigherTrendTime(),false);
+         if(hshift<0 || hshift>150000)
+           {
+            Print("[SMC-CONN] Higher-timeframe trend data gap detected - rebuilding");
+            RebuildConnection();
+            return;
+           }
+         MqlRates htr[];
+         ArraySetAsSeries(htr,true);
+         int nh=CopyRates(_Symbol,trendSettings.higherTrendTF,1,MathMax(hshift,1),htr);
+         if(nh<=0)
+            higherTrendOK=false;
+         else if(g_conn.ProcessHigherTrendWindow(htr,nh)>0)
+            changed=true;
+        }
+     }
+
    datetime lastC = iTime(_Symbol, g_cisdTF, 1);
-   if(m1ok && lastC > g_conn.LastCISDTime())
+   if(m1ok && higherTrendOK && lastC > g_conn.LastCISDTime())
      {
       int shift = iBarShift(_Symbol, g_cisdTF, g_conn.LastCISDTime(), false);
       if(shift >= 0)
@@ -2005,6 +2153,22 @@ string BuildInputSnapshot(void)
    s += "input.ConnWarmupBars=" + IntegerToString(InpConnWarmupBars) + "\r\n";
    s += "input.ConnMaxRetests=" + IntegerToString(InpConnMaxRetests) + "\r\n";
    s += "input.PanelMaxHeight=" + IntegerToString(InpPanelMaxHeight) + "\r\n";
+   s += "input.TrendFilter=" + IntegerToString(InpTrendFilter ? 1 : 0) + "\r\n";
+   s += "input.TrendBars=" + IntegerToString(InpTrendBars) + "\r\n";
+   s += "input.TrendATRMult=" + DoubleToString(InpTrendATRMult, 2) + "\r\n";
+   s += "input.TrendATRPeriod=" + IntegerToString(InpTrendATRPeriod) + "\r\n";
+   s += "input.TrendUseEfficiency=" + IntegerToString(InpTrendUseEfficiency ? 1 : 0) + "\r\n";
+   s += "input.TrendMinEfficiency=" + DoubleToString(InpTrendMinEfficiency, 2) + "\r\n";
+   s += "input.HigherTrendConfirm=" + IntegerToString(InpHigherTrendConfirm ? 1 : 0) + "\r\n";
+   s += "input.HigherTrendTF=" + EnumToString(InpHigherTrendTF) + "\r\n";
+   s += "input.HigherTrendBars=" + IntegerToString(InpHigherTrendBars) + "\r\n";
+   s += "input.HigherTrendATRPeriod=" + IntegerToString(InpHigherTrendATRPeriod) + "\r\n";
+   s += "input.HigherTrendATRMult=" + DoubleToString(InpHigherTrendATRMult, 2) + "\r\n";
+   s += "input.StructureAlignment=" + IntegerToString(InpStructureAlignment ? 1 : 0) + "\r\n";
+   s += "input.TestDirectionMode=" + IntegerToString((int)InpTestDirectionMode) + "\r\n";
+   s += "input.TrendDecisionLog=" + IntegerToString(InpTrendDecisionLog ? 1 : 0) + "\r\n";
+   s += "input.TrendDecisionFile=" + InpTrendDecisionFile + "\r\n";
+
    s += "input.MinConfidenceScore=" + DoubleToString(InpMinConfidenceScore, 1) + "\r\n";
    s += "input.QualityMinRelStrength=" + DoubleToString(InpQualityMinRelStrength, 2) + "\r\n";
    s += "input.QualityMinBodyPct=" + DoubleToString(InpQualityMinBodyPct, 1) + "\r\n";

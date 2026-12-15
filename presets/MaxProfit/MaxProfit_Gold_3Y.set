@@ -105,3 +105,17 @@ InpQualityRequireSweep=false
 InpQualityMaxSweepAgeBars=10
 InpDecisionLog=true
 InpDecisionFile=SMC_Decisions.csv
+
+; Phase 4 directional and market-regime controls
+InpTrendATRPeriod=14
+InpTrendUseEfficiency=false
+InpTrendMinEfficiency=0.25
+InpHigherTrendConfirm=false
+InpHigherTrendTF=0
+InpHigherTrendBars=12
+InpHigherTrendATRPeriod=14
+InpHigherTrendATRMult=1.0
+InpStructureAlignment=false
+InpTestDirectionMode=0
+InpTrendDecisionLog=true
+InpTrendDecisionFile=SMC_Trend_Decisions.csv

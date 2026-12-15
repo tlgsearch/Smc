@@ -90,7 +90,11 @@ bool CSMCConnSelfTest::SameSeq(const SConnSeq &a, const SConnSeq &b) const
       a.retestTime != b.retestTime || MathAbs(a.retestPrice - b.retestPrice) > 1e-10 ||
       a.cisdStartTime != b.cisdStartTime || a.activatedTime != b.activatedTime || a.state != b.state ||
       a.cisdBars != b.cisdBars || a.hasCISD != b.hasCISD || a.cisdId != b.cisdId || a.cisdCount != b.cisdCount ||
-      a.sweepTime != b.sweepTime || a.retraceTime != b.retraceTime || a.endTime != b.endTime)
+      a.sweepTime != b.sweepTime || a.retraceTime != b.retraceTime || a.endTime != b.endTime ||
+      MathAbs(a.trendScore-b.trendScore)>1e-9 ||
+      MathAbs(a.trendEfficiency-b.trendEfficiency)>1e-9 ||
+      MathAbs(a.higherTrendScore-b.higherTrendScore)>1e-9 ||
+      a.structureDir!=b.structureDir)
       return false;
    if(a.hasCISD && (!SMC_CISDSameSetup(a.cisd, b.cisd) || a.cisd.confirmTime != b.cisd.confirmTime))
       return false;
@@ -107,6 +111,17 @@ void CSMCConnSelfTest::Build(CSMCConnection &c, const SConnSettings &s, CSMCDete
    int nob = CopyRates(_Symbol, s.obTF, 1, s.trendBars + s.trendATRPeriod + 3000, obh);
    if(nob > 0)
       c.ProcessOBWindow(obh, nob);
+   if(s.higherTrendFilter)
+     {
+      MqlRates htr[];
+      ArraySetAsSeries(htr,true);
+      int hshift=iBarShift(_Symbol,s.higherTrendTF,s.windowStart,false);
+      int hcount=(hshift>0) ? MathMin(Bars(_Symbol,s.higherTrendTF)-1,
+                                     hshift+s.higherTrendBars+s.higherTrendATRPeriod+10) : 0;
+      int nh=(hcount>0) ? CopyRates(_Symbol,s.higherTrendTF,1,hcount,htr) : 0;
+      if(nh>0)
+         c.ProcessHigherTrendWindow(htr,nh);
+     }
    c.ProcessM1Window(m1, n1, horizon);
    c.ProcessCISDWindow(cr, nc, horizon);
   }
@@ -139,6 +154,8 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    SConnSettings s;
    live.GetSettings(s);
    s.logLevel = SMC_LOG_OFF;
+   s.decisionLog = false;       // self-test variants must not pollute the live trend-decision audit
+   s.decisionFile = "";
    int cps = PeriodSeconds(s.cisdTF);
    m_group = StringFormat("HTF %s OB -> LTF %s CISD (chart %s)", SMC_TFText(s.obTF), SMC_TFText(s.cisdTF),
                           SMC_TFText((ENUM_TIMEFRAMES)_Period));
@@ -337,6 +354,8 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
 
    //--- 4. Single / Multi RETEST x Single / Multi CISD
    SConnSettings base = s;
+   base.directionMode = SMC_TEST_BOTH; // component tests compare both sides, independent of the live tester switch
+   base.decisionLog = false;
    base.useStandard = true;
    base.useZOrder   = true;
    SConnSettings srsc = base, srmc = base, mrsc = base, mrmc = base;
@@ -497,15 +516,65 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    int nob = CopyRates(_Symbol, s.obTF, 1, s.trendBars + s.trendATRPeriod + 3000, obr);
    if(nob > s.trendBars + s.trendATRPeriod + 10)
      {
-      SConnSettings sOff = mrmc, sOn = mrmc;
-      sOff.trendFilter = false;
-      sOn.trendFilter  = true;
-      if(sOn.trendBars < 1)      { sOn.trendBars = 20; sOff.trendBars = 20; }
-      if(sOn.trendATRPeriod < 1) { sOn.trendATRPeriod = 14; sOff.trendATRPeriod = 14; }
-      if(sOn.trendATRMult <= 0)  { sOn.trendATRMult = 1.5; sOff.trendATRMult = 1.5; }
-      CSMCConnection cOff, cOn;
-      Build(cOff, sOff, stdDet, zDet, m1, n1, cr, nc, far);
-      Build(cOn, sOn, stdDet, zDet, m1, n1, cr, nc, far);
+      SConnSettings sOff=mrmc,sOn=mrmc;
+      // Keep the baseline comparison isolated: test the original OB-timeframe trend
+      // without the newer choppy / higher-TF / structure / direction controls.
+      sOff.trendFilter=false;
+      sOn.trendFilter=true;
+      sOff.chopFilter=false; sOn.chopFilter=false;
+      sOff.higherTrendFilter=false; sOn.higherTrendFilter=false;
+      sOff.structureFilter=false; sOn.structureFilter=false;
+      sOff.directionMode=SMC_TEST_BOTH; sOn.directionMode=SMC_TEST_BOTH;
+      sOff.decisionLog=false; sOn.decisionLog=false;
+      if(sOn.trendBars<1)      { sOn.trendBars=20; sOff.trendBars=20; }
+      if(sOn.trendATRPeriod<1) { sOn.trendATRPeriod=14; sOff.trendATRPeriod=14; }
+      if(sOn.trendATRMult<=0)  { sOn.trendATRMult=1.5; sOff.trendATRMult=1.5; }
+      CSMCConnection cOff,cOn;
+      Build(cOff,sOff,stdDet,zDet,m1,n1,cr,nc,far);
+      Build(cOn,sOn,stdDet,zDet,m1,n1,cr,nc,far);
+
+      //--- Lookback / ATR-threshold grid on the SAME unfiltered CISD candidates.
+      //--- This isolates the original trend rule without rerunning the expensive
+      //--- M1/CISD pipeline for every parameter combination.
+      int lookbacks[4]={10,20,30,40};
+      double atrThresholds[4]={1.0,1.5,2.0,2.5};
+      for(int li=0;li<ArraySize(lookbacks);li++)
+         for(int ai=0;ai<ArraySize(atrThresholds);ai++)
+           {
+            int buyN=0,sellN=0,validN=0;
+            SConnCISDHit candidate;
+            for(int h=0;h<cOff.HitCount();h++)
+              {
+               if(!cOff.GetHit(h,candidate))
+                  continue;
+               int lastBar=-1;
+               for(int j=0;j<nob;j++)
+                  if((datetime)(obr[j].time+PeriodSeconds(s.obTF))<=candidate.confirmTime)
+                    { lastBar=j; break; }
+               if(lastBar<0 || lastBar+lookbacks[li]>=nob ||
+                  lastBar+sOn.trendATRPeriod>=nob)
+                  continue;
+               double trSum=0.0;
+               for(int j=0;j<sOn.trendATRPeriod;j++)
+                 {
+                  double hh=obr[lastBar+j].high,ll=obr[lastBar+j].low,pc=obr[lastBar+j+1].close;
+                  trSum+=MathMax(hh-ll,MathMax(MathAbs(hh-pc),MathAbs(ll-pc)));
+                 }
+               double atrValue=trSum/sOn.trendATRPeriod;
+               if(atrValue<=0.0)
+                  continue;
+               double score=(obr[lastBar].close-obr[lastBar+lookbacks[li]].close)/atrValue;
+               validN++;
+               if(MathAbs(score)>=atrThresholds[ai] &&
+                  (candidate.dir==SMC_DIR_BULL ? score>0.0 : score<0.0))
+                 {
+                  if(candidate.dir==SMC_DIR_BULL) buyN++;
+                  else sellN++;
+                 }
+              }
+            PrintFormat("[SMC-CONN][GRID] OB trend lookback=%d ATR threshold=%.1f -> accepted BUY=%d SELL=%d total=%d of %d candidates",
+                        lookbacks[li],atrThresholds[ai],buyN,sellN,buyN+sellN,validN);
+           }
 
       int obPS = PeriodSeconds(s.obTF);
       int badPass = 0, checked = 0;
@@ -549,6 +618,121 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
       PrintFormat("[SMC-CONN][TEST] trend filter: %d CISDs with filter vs %d without (rejected %d), %d verified",
                   cOn.HitCount(), cOff.HitCount(), stOn.trendFiltered, checked);
      }
+
+   //--- Independent BUY-only / SELL-only modes must never emit the opposite side.
+   SConnSettings dirBase=mrmc;
+   dirBase.trendFilter=false;
+   dirBase.chopFilter=false;
+   dirBase.higherTrendFilter=false;
+   dirBase.structureFilter=false;
+   dirBase.directionMode=SMC_TEST_BOTH;
+   dirBase.decisionLog=false;
+   SConnSettings buyOnly=dirBase,sellOnly=dirBase;
+   buyOnly.directionMode=SMC_TEST_BUY_ONLY;
+   sellOnly.directionMode=SMC_TEST_SELL_ONLY;
+   CSMCConnection bothConn,buyConn,sellConn;
+   Build(bothConn,dirBase,stdDet,zDet,m1,n1,cr,nc,far);
+   Build(buyConn,buyOnly,stdDet,zDet,m1,n1,cr,nc,far);
+   Build(sellConn,sellOnly,stdDet,zDet,m1,n1,cr,nc,far);
+   int wrongBuy=0,wrongSell=0,buyHits=0,sellHits=0;
+   SConnCISDHit dirHit;
+   for(int h=0;h<buyConn.HitCount();h++)
+      if(buyConn.GetHit(h,dirHit))
+        {
+         buyHits++;
+         if(dirHit.dir!=SMC_DIR_BULL) wrongBuy++;
+        }
+   for(int h=0;h<sellConn.HitCount();h++)
+      if(sellConn.GetHit(h,dirHit))
+        {
+         sellHits++;
+         if(dirHit.dir!=SMC_DIR_BEAR) wrongSell++;
+        }
+   Check(wrongBuy==0,StringFormat("BUY-only mode returned %d SELL confirmations",wrongBuy));
+   Check(wrongSell==0,StringFormat("SELL-only mode returned %d BUY confirmations",wrongSell));
+   Check(buyConn.HitCount()+sellConn.HitCount()<=bothConn.HitCount(),
+         StringFormat("isolated direction result counts are subsets of BOTH (%d + %d vs %d)",
+                      buyConn.HitCount(),sellConn.HitCount(),bothConn.HitCount()));
+   PrintFormat("[SMC-CONN][TEST] Direction modes: BOTH %d | BUY-only %d (wrong-side %d) | SELL-only %d (wrong-side %d)",
+               bothConn.HitCount(),buyHits,wrongBuy,sellHits,wrongSell);
+
+   //--- Optional choppiness filter must reject low-efficiency paths only.
+   SConnSettings chopSettings=dirBase;
+   chopSettings.chopFilter=true;
+   chopSettings.minTrendEfficiency=0.25;
+   CSMCConnection chopConn;
+   Build(chopConn,chopSettings,stdDet,zDet,m1,n1,cr,nc,far);
+   int weakEfficiency=0;
+   for(int h=0;h<chopConn.HitCount();h++)
+      if(chopConn.GetHit(h,dirHit) && dirHit.trendEfficiency+1e-9<chopSettings.minTrendEfficiency)
+         weakEfficiency++;
+   SConnStats chopStats;
+   chopConn.GetStats(chopStats);
+   Check(weakEfficiency==0,StringFormat("choppiness filter accepted %d below-threshold paths",weakEfficiency));
+   Check(chopConn.HitCount()<=bothConn.HitCount(),
+         StringFormat("choppiness filter does not add confirmations (%d vs %d)",chopConn.HitCount(),bothConn.HitCount()));
+   PrintFormat("[SMC-CONN][TEST] Choppiness filter: accepted %d, rejected %d at efficiency %.2f",
+               chopConn.HitCount(),chopStats.choppyFiltered,chopSettings.minTrendEfficiency);
+
+   //--- Optional structure alignment must only admit a non-zero matching last BOS.
+   SConnSettings structureSettings=dirBase;
+   structureSettings.structureFilter=true;
+   CSMCConnection structureConn;
+   Build(structureConn,structureSettings,stdDet,zDet,m1,n1,cr,nc,far);
+   int structureMismatch=0;
+   for(int h=0;h<structureConn.HitCount();h++)
+      if(structureConn.GetHit(h,dirHit) && (dirHit.structureDir==0 || dirHit.structureDir!=dirHit.dir))
+         structureMismatch++;
+   SConnStats structureStats;
+   structureConn.GetStats(structureStats);
+   Check(structureMismatch==0,StringFormat("structure filter accepted %d unknown / conflicting BOS directions",structureMismatch));
+   Check(structureConn.HitCount()<=bothConn.HitCount(),
+         StringFormat("structure alignment does not add confirmations (%d vs %d)",structureConn.HitCount(),bothConn.HitCount()));
+   PrintFormat("[SMC-CONN][TEST] Structure alignment: accepted %d, rejected %d",
+               structureConn.HitCount(),structureStats.structureFiltered);
+
+   //--- Optional higher-timeframe confirmation: confirm it uses a strictly higher
+   //--- timeframe and only admits candidates whose higher-timeframe score agrees.
+   ENUM_TIMEFRAMES nextHigher=PERIOD_D1;
+   if(s.obTF==PERIOD_M1) nextHigher=PERIOD_M5;
+   else if(s.obTF==PERIOD_M5) nextHigher=PERIOD_M15;
+   else if(s.obTF==PERIOD_M15 || s.obTF==PERIOD_M30) nextHigher=PERIOD_H1;
+   else if(s.obTF==PERIOD_H1) nextHigher=PERIOD_H4;
+   else if(s.obTF==PERIOD_H4) nextHigher=PERIOD_D1;
+   else if(s.obTF==PERIOD_D1) nextHigher=PERIOD_W1;
+   else if(s.obTF==PERIOD_W1) nextHigher=PERIOD_MN1;
+
+   int higherShift=iBarShift(_Symbol,nextHigher,s.windowStart,false);
+   int higherBarsAvailable=Bars(_Symbol,nextHigher);
+   int higherNeed=12+14+2;
+   if(higherShift>0 && higherBarsAvailable>higherNeed+2)
+     {
+      SConnSettings htfSettings=dirBase;
+      htfSettings.higherTrendFilter=true;
+      htfSettings.higherTrendTF=nextHigher;
+      htfSettings.higherTrendBars=12;
+      htfSettings.higherTrendATRPeriod=14;
+      htfSettings.higherTrendATRMult=1.0;
+      CSMCConnection higherConn;
+      Build(higherConn,htfSettings,stdDet,zDet,m1,n1,cr,nc,far);
+      int htfMismatch=0;
+      for(int h=0;h<higherConn.HitCount();h++)
+         if(higherConn.GetHit(h,dirHit) &&
+            (MathAbs(dirHit.higherTrendScore)<htfSettings.higherTrendATRMult ||
+             (dirHit.dir==SMC_DIR_BULL ? dirHit.higherTrendScore<=0.0 : dirHit.higherTrendScore>=0.0)))
+            htfMismatch++;
+      SConnStats htfStats;
+      higherConn.GetStats(htfStats);
+      Check(htfMismatch==0,StringFormat("higher-TF filter accepted %d weak / opposing higher-TF moves",htfMismatch));
+      Check(higherConn.HitCount()<=bothConn.HitCount(),
+            StringFormat("higher-TF filter does not add confirmations (%d vs %d)",
+                         higherConn.HitCount(),bothConn.HitCount()));
+      PrintFormat("[SMC-CONN][TEST] Higher TF %s: accepted %d, rejected %d",
+                  SMC_TFText(nextHigher),higherConn.HitCount(),htfStats.higherTrendFiltered);
+     }
+   else
+      PrintFormat("[SMC-CONN][TEST] Higher-TF confirmation test skipped: %s history not yet sufficient",
+                  SMC_TFText(nextHigher));
 
    SConnStats st, stSR, stMR;
    full.GetStats(st);

@@ -330,3 +330,8 @@ forex  gold  xauusd  indices  backtesting  non-repainting
 ## Phase 3 — Entry quality control
 
 Confirmed HTF Order Block + LTF CISD candidates now pass through a quality decision gate before they reach the trade engine. The default minimum confidence score is 75/100. Individual controls are available in the **Entry Quality Control** EA input group. The default maximum OB entry age is 60 bars on the OB timeframe (`InpQualityMaxOBAgeBars`); the original OB lifecycle-expiry input remains unchanged. Accepted and rejected candidates are recorded, with reasons, in `SMC_Decisions.csv` in MT5 Common Files when decision logging is enabled. See [Phase 3 entry quality](docs/PHASE_3_ENTRY_QUALITY.md) for the gates and validation checklist. These settings are provisional quality controls, not evidence of profitability; validate them out of sample in MT5 before live use.
+
+
+## Phase 4 — Trend and directional filtering
+
+The existing OB-timeframe trend filter remains the baseline; it is not permanently tied to H1. Its lookback is measured on the selected Order Block timeframe. Phase 4 adds optional higher-timeframe confirmation, a price-path efficiency filter for ranging conditions and confirmed BOS structure alignment. Both BUY and SELL remain enabled for testing by default. BUY-only and SELL-only modes are available for controlled Strategy Tester comparisons, not as automatic trading restrictions. Each confirmed CISD candidate's directional decision is written to `SMC_Trend_Decisions.csv`. See [Phase 4 trend and directional filtering](docs/PHASE_4_TREND_DIRECTION.md) for the parameter grid, controls and test procedure. No filter should be enabled or a direction excluded on the basis of the existing seven-trade sample alone.

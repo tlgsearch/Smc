@@ -47,6 +47,14 @@ bool SMC_SameIdentity(const SOrderBlock &a, const SOrderBlock &b, const bool com
   }
 
 //+------------------------------------------------------------------+
+struct SSMCStructureTrendPoint
+  {
+   datetime time;
+   int      dir;
+  };
+
+#define SMC_OB_STRUCTURE_HISTORY 8000
+
 class CSMCDetector
   {
 private:
@@ -59,6 +67,7 @@ private:
    SOrderBlock       m_pending[];      // FVG-required candidates (NOT confirmed OBs)
    SSMCEvent         m_events[];
    SSMCStats         m_stats;
+   SSMCStructureTrendPoint m_structureHistory[];
 
    SSwing            m_swingBuf[];    // per-bar scratch, kept allocated between bars
    SBOS              m_bosBuf[];
@@ -85,6 +94,7 @@ private:
    void              UpdateLifecycle(const MqlRates &bar);
    void              UpdateOne(const int k, const MqlRates &bar);
    bool              HasPending(const int dir, const datetime obTime) const;
+   void              RecordStructureTrend(const datetime when,const int dir);
 
 public:
                      CSMCDetector(void);
@@ -98,6 +108,7 @@ public:
    bool              OnTickPrice(const double price);
    void              SetHistoricalMode(const bool on) { m_historical = on; }
    datetime          LastProcessedTime(void) const { return m_lastProcessed; }
+   int               StructureTrendAt(const datetime when) const;
 
    //--- queries (read-only API for visualization / future trading)
    void              GetSettings(SSMCSettings &out) const { out = m_s; }
@@ -151,6 +162,7 @@ void CSMCDetector::Reset(void)
    ArrayResize(m_obs, 0, 64);
    ArrayResize(m_pending, 0);
    ArrayResize(m_events, 0, 256);
+   ArrayResize(m_structureHistory, 0, 256);
    ZeroMemory(m_stats);
    m_nextId = 1;
    m_lastProcessed = 0;
@@ -257,6 +269,7 @@ bool CSMCDetector::ProcessBar(const MqlRates &r[], const int i, const int size)
       if(m_bosBuf[k].dir == SMC_DIR_BULL) m_stats.bosBull++;
       else                                m_stats.bosBear++;
       if(m_bosBuf[k].isChoch)             m_stats.choch++;
+      RecordStructureTrend(m_bosBuf[k].barTime,m_bosBuf[k].dir);
 
       long id = TryCreateOB(r, i, size, m_bosBuf[k]);
       PushEvent(SMC_EVT_BOS, id, m_bosBuf[k].dir, m_bosBuf[k].swingTime, m_bosBuf[k].level,
@@ -265,6 +278,35 @@ bool CSMCDetector::ProcessBar(const MqlRates &r[], const int i, const int size)
    return true;
   }
 
+void CSMCDetector::RecordStructureTrend(const datetime when,const int dir)
+  {
+   int n=ArraySize(m_structureHistory);
+   if(n>0 && m_structureHistory[n-1].time==when)
+     {
+      m_structureHistory[n-1].dir=dir;
+      return;
+     }
+   if(n>=SMC_OB_STRUCTURE_HISTORY)
+     {
+      for(int k=1;k<n;k++)
+         m_structureHistory[k-1]=m_structureHistory[k];
+      n--;
+      ArrayResize(m_structureHistory,n);
+     }
+   ArrayResize(m_structureHistory,n+1,256);
+   m_structureHistory[n].time=when;
+   m_structureHistory[n].dir=dir;
+  }
+
+int CSMCDetector::StructureTrendAt(const datetime when) const
+  {
+   for(int k=ArraySize(m_structureHistory)-1;k>=0;k--)
+      if(m_structureHistory[k].time<=when)
+         return m_structureHistory[k].dir;
+   return 0;                               // no confirmed structure break yet
+}
+
+//+------------------------------------------------------------------+
 //+------------------------------------------------------------------+
 //| Process a series-ordered window oldest -> newest.                 |
 //+------------------------------------------------------------------+
