@@ -737,3 +737,12 @@ than every model above combined, and nothing in this document attempts that.
 ## Phase 3 — Entry quality gate
 
 The confidence score is now an entry filter rather than a measurement-only value. A confirmed candidate must pass the configured score, OB strength/body/displacement, OB height/age, retest, directional CISD close-through and optional FVG/sweep requirements before `OnSignal()` is called. Each live confirmed candidate is recorded as ACCEPT or REJECT with the reason in the decision audit CSV. Retest quality and recent liquidity sweep now receive non-zero score weight. The revised weights are provisional heuristics and must be evaluated against out-of-sample realised R; they are not probabilities or a guarantee of trading performance.
+
+
+## Phase 4 — Trend and directional filtering
+
+The existing trend rule is an OB-timeframe directional displacement filter. At the CISD confirmation time, it selects the latest closed OB-timeframe candle, calculates the close-to-close move over `trendBars`, normalizes it by the configured simple-average true range, then requires both a minimum absolute ATR score and a sign that agrees with BUY or SELL. It is therefore tied to the selected OB timeframe, not hardwired to H1.
+
+Phase 4 exposes an independent trend ATR period and adds optional controls that can be tested separately: higher-timeframe directional confirmation using only closed bars, a directional-efficiency ratio to reject low-efficiency/choppy paths, and alignment with the latest confirmed OB-timeframe BOS direction known at the CISD confirmation time. The additional gates are OFF by default; the existing trend filter remains ON. Direction test mode defaults to BOTH, with BUY-only and SELL-only alternatives for isolated Strategy Tester runs. Decision outcomes and rejection reasons are recorded in `SMC_Trend_Decisions.csv`.
+
+The built-in connection self-test prints a trend lookback/ATR-threshold grid and checks independent direction modes plus the optional filters. This is a screening aid, not a replacement for complete Strategy Tester runs. Compare each filter against an otherwise identical unfiltered run, then test BUY and SELL independently over the same sample and separate out-of-sample dates. Four losing BUY trades among seven total trades are far too little evidence to justify disabling BUY; keep both directions available unless a much larger, out-of-sample dataset supports a change.
