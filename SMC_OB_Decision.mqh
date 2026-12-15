@@ -185,7 +185,46 @@ void SMC_RunQualityDecisionSelfTest(void)
    if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,0,tset,d)) pass++;
    else { fail++; Print("[SMC-DECISION][TEST] missing required sweep accepted"); }
 
-   PrintFormat("[SMC-DECISION][TEST] %s: %d passed, %d failed",
+   tset=s; tset.minRelativeStrength=2.5;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] weak OB relative strength accepted"); }
+
+   tset=s; tset.minBodyPct=75.0;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] weak displacement body accepted"); }
+
+   tset=s; tset.minImpulseATR=3.5;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] weak net displacement accepted"); }
+
+   tset=s; tset.maxZoneATR=0.5;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] oversized OB zone accepted"); }
+
+   tset=s; tset.minCISDBeyondATR=0.3;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] weak CISD close-through accepted"); }
+
+   tset=s; tset.requireFVG=true; tset.minFVGSizeATR=0.3;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] undersized required FVG accepted"); }
+
+   tset=s; tset.rejectLateFVG=true; ob.fvgLate=true;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] late-linked FVG accepted when prohibited"); }
+   ob.fvgLate=false;
+
+   tset=s; tset.requireSweep=true; tset.maxSweepAgeBars=1;
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BULL,100.0,100.2,TimeCurrent()-120,tset,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] stale liquidity sweep accepted"); }
+
+   ob.dir=SMC_DIR_BEAR;
+   if(SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BEAR,100.0,99.8,TimeCurrent()-120,s,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] valid bearish CISD confirmation rejected: ",d.reasons); }
+   if(!SMC_EvaluateEntryQuality(ob,c,SMC_DIR_BEAR,100.0,100.2,TimeCurrent()-120,s,d)) pass++;
+   else { fail++; Print("[SMC-DECISION][TEST] wrong-side bearish CISD close accepted"); }
+
+   PrintFormat("[SMC-DECISION][TEST] %s: %d passed, %d failed",("[SMC-DECISION][TEST] %s: %d passed, %d failed",
                fail==0 ? "ALL PASSED" : "FAILURES",pass,fail);
   }
 
