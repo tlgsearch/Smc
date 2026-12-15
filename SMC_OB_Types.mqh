@@ -89,6 +89,14 @@ enum ENUM_SMC_TEST_DIRECTION
    SMC_TEST_SELL_ONLY = 2        // Allow SELL candidates only
   };
 
+//--- Optional trailing-stop method for open positions.
+enum ENUM_SMC_TRAIL_MODE
+  {
+   SMC_TRAIL_OFF = 0,
+   SMC_TRAIL_ATR = 1,
+   SMC_TRAIL_SWING = 2
+  };
+
 //--- Life-cycle of an Order Block
 enum ENUM_SMC_OB_STATE
   {
