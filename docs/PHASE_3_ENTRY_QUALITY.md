@@ -17,7 +17,7 @@ A confirmed HTF Order Block + LTF CISD candidate must pass a configurable qualit
 | Minimum displacement body | 55% | Checks the strongest directional leg candle body divided by range. |
 | Minimum net displacement | 2.5 ATR | Checks the OB-to-BOS net move relative to ATR measured at the OB. |
 | Maximum OB height | 1.5 ATR | Rejects excessively wide zones. |
-| Maximum OB age | 60 OB-timeframe bars | OB lifecycle expires and the entry gate rejects stale blocks. Set 0 for unlimited age. |
+| Maximum OB entry age | 60 OB-timeframe bars | The entry gate rejects stale OBs. Set `InpQualityMaxOBAgeBars=0` for no entry-age limit. The separate OB lifecycle input `InpMaxAgeBars` remains 0/unlimited by default and is not changed by this quality filter. |
 | Maximum retests | 2 | Rejects third and later retests. Set 0 for unlimited retests. |
 | Minimum CISD close-through | 0.05 OB ATR | Requires a close through the CISD confirmation level in the trade direction. |
 | Require FVG | Off | Optional hard requirement for a valid FVG in the displacement leg. |
@@ -53,7 +53,7 @@ With decision logging enabled, each live confirmed candidate is appended to `SMC
 | Score meets minimum and all other gates pass | Candidate accepted and handed to the Phase 2 trade engine. |
 | Relative strength / body / displacement below threshold | Candidate rejected with the failing metric and threshold. |
 | OB height exceeds maximum | Candidate rejected. |
-| OB reaches 61 monitored bars | It expires and cannot be used for a new entry with the default 60-bar setting. |
+| OB reaches 61 monitored bars | The entry-quality gate rejects a new candidate with the default 60-bar entry-age limit. The OB object's lifecycle/visual expiry remains separately controlled by `InpMaxAgeBars`. |
 | Third retest | Candidate rejected with default maximum of two. |
 | CISD close on the wrong side of its level | Candidate rejected. |
 | CISD close-through under 0.05 ATR | Candidate rejected. |
