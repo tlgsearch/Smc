@@ -965,7 +965,7 @@ void UpdatePanelStatus(void)
       return;
    int nb = g_detector.LiveCount(SMC_DIR_BULL);
    int ns = g_detector.LiveCount(SMC_DIR_BEAR);
-   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\\n%s\\n%s",
+   g_panel.SetStatus(StringFormat("Live OBs: %d bull | %d bear\n%s\n%s",
                                   nb,ns,TradeStatusText(),g_guard.Status()));
   }
 
