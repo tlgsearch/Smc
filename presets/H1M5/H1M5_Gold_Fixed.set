@@ -78,7 +78,7 @@ InpRideTrend=false
 InpRiskPercentMode=false
 InpRiskPercent=0.50
 InpConfidenceLog=true
-InpCapitalGuards=false
+InpCapitalGuards=true
 
 InpGuardDailyLoss=2.0
 
