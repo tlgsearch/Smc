@@ -290,13 +290,13 @@ double PanelInputFingerprint(const SSMCPanelState &d)
    f += StringFormat("|%d|%d|%d|%d|%d|%d|%d|%d",
                      d.oppExit, d.swingLength, d.maxOBToBOSBars, d.maxActivePerDir,
                      d.fvgMode, d.mitigationMode, d.invalidationMode, d.overlapMode);
-   f += StringFormat("|%d|%.2f|%d|%d|%.2f|%d|%.2f|%d|%d|%d|%.2f|%d|%d",
-                     InpTrendBars,InpTrendATRMult,InpTrendATRPeriod,
-                     InpTrendUseEfficiency,InpTrendMinEfficiency,InpHigherTrendConfirm,
-                     InpHigherTrendATRMult,InpHigherTrendBars,InpHigherTrendATRPeriod,
-                     (int)InpHigherTrendTF,InpStructureAlignment,
-                     (int)InpTestDirectionMode,InpTrendDecisionLog);
-   f += "|" + InpTrendDecisionFile + "|" + InpHigherTrendTF.ToString();
+   f += "|" + IntegerToString(InpTrendBars) + "|" + DoubleToString(InpTrendATRMult,2);
+   f += "|" + IntegerToString(InpTrendATRPeriod) + "|" + IntegerToString(InpTrendUseEfficiency ? 1 : 0);
+   f += "|" + DoubleToString(InpTrendMinEfficiency,2) + "|" + IntegerToString(InpHigherTrendConfirm ? 1 : 0);
+   f += "|" + IntegerToString((int)InpHigherTrendTF) + "|" + IntegerToString(InpHigherTrendBars);
+   f += "|" + IntegerToString(InpHigherTrendATRPeriod) + "|" + DoubleToString(InpHigherTrendATRMult,2);
+   f += "|" + IntegerToString(InpStructureAlignment ? 1 : 0) + "|" + IntegerToString((int)InpTestDirectionMode);
+   f += "|" + IntegerToString(InpTrendDecisionLog ? 1 : 0) + "|" + InpTrendDecisionFile;
    //--- cheap positional checksum: any edited character moves it
    double h = 0.0;
    for(int i = 0; i < StringLen(f); i++)
@@ -1575,9 +1575,27 @@ bool TryConnScan(void)
    //--- OB-timeframe candles for the trend filter (same window the detectors scanned)
    MqlRates obh[];
    ArraySetAsSeries(obh, true);
-   int nob = CopyRates(_Symbol, g_obTF, 1, InpTrendBars + InpATRPeriod + 5 + InpScanDepth, obh);
+   int nob = CopyRates(_Symbol, g_obTF, 1, InpTrendBars + InpTrendATRPeriod + 5 + InpScanDepth, obh);
    if(nob > 0)
       g_conn.ProcessOBWindow(obh, nob);
+   if(eff.higherTrendFilter)
+     {
+      MqlRates htr[];
+      ArraySetAsSeries(htr,true);
+      int hshift=iBarShift(_Symbol,eff.higherTrendTF,ws,false);
+      int hcount=(hshift>0) ? MathMin(Bars(_Symbol,eff.higherTrendTF)-1,
+                                    hshift+eff.higherTrendBars+eff.higherTrendATRPeriod+10) : 0;
+      int nh=(hcount>0) ? CopyRates(_Symbol,eff.higherTrendTF,1,hcount,htr) : 0;
+      if(nh<eff.higherTrendBars+eff.higherTrendATRPeriod+2)
+        {
+         PrintFormat("[SMC-CONN] Waiting for closed %s trend history: %d bars available, %d required",
+                     SMC_TFText(eff.higherTrendTF),nh,
+                     eff.higherTrendBars+eff.higherTrendATRPeriod+2);
+         g_conn.Reset();
+         return false;
+        }
+      g_conn.ProcessHigherTrendWindow(htr,nh);
+     }
    g_conn.ProcessM1Window(m1, n1, hz);
    g_conn.ProcessCISDWindow(cr, nc, hz);
    g_conn.SetHistoricalMode(false);
@@ -1634,8 +1652,33 @@ void ProcessConnection(void)
          changed = true;
      }
 
+   bool higherTrendOK=true;
+   SConnSettings trendSettings;
+   g_conn.GetSettings(trendSettings);
+   if(trendSettings.higherTrendFilter)
+     {
+      datetime lastHigher=iTime(_Symbol,trendSettings.higherTrendTF,1);
+      if(lastHigher>g_conn.LastHigherTrendTime())
+        {
+         int hshift=iBarShift(_Symbol,trendSettings.higherTrendTF,g_conn.LastHigherTrendTime(),false);
+         if(hshift<0 || hshift>150000)
+           {
+            Print("[SMC-CONN] Higher-timeframe trend data gap detected - rebuilding");
+            RebuildConnection();
+            return;
+           }
+         MqlRates htr[];
+         ArraySetAsSeries(htr,true);
+         int nh=CopyRates(_Symbol,trendSettings.higherTrendTF,1,MathMax(hshift,1),htr);
+         if(nh<=0)
+            higherTrendOK=false;
+         else if(g_conn.ProcessHigherTrendWindow(htr,nh)>0)
+            changed=true;
+        }
+     }
+
    datetime lastC = iTime(_Symbol, g_cisdTF, 1);
-   if(m1ok && lastC > g_conn.LastCISDTime())
+   if(m1ok && higherTrendOK && lastC > g_conn.LastCISDTime())
      {
       int shift = iBarShift(_Symbol, g_cisdTF, g_conn.LastCISDTime(), false);
       if(shift >= 0)
