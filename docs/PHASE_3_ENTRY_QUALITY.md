@@ -38,12 +38,12 @@ The score remains 0–100 and the component maximum values sum to 100. Retest qu
 2. The EA loads the referenced OB and calculates the confidence score.
 3. Quality gates validate OB data, confidence, relative strength, displacement body, net displacement, zone height, age, retest count and directional CISD close-through.
 4. Optional FVG and liquidity-sweep requirements are checked.
-5. The EA records ACCEPT or REJECT with all failing conditions. Only ACCEPT candidates are passed to the existing trade engine.
+5. The EA records QUALITY_ACCEPT or QUALITY_REJECT with all failing conditions. Only ACCEPT candidates are passed to the existing trade engine.
 6. Phase 2 risk sizing, margin checks, broker execution confirmation and capital guards still run after the quality decision. Passing Phase 3 does not bypass Phase 2.
 
 ## Signal audit
 
-With decision logging enabled, each live confirmed candidate is appended to `SMC_Decisions.csv` in the MT5 Common Files folder. The row records time, symbol, OB ID, direction, ACCEPT/REJECT, decision reason, total score, score band and principal quality measurements. The Journal also prints the decision and reason. The existing `SMC_Confidence.csv` remains the component-level score ledger.
+With decision logging enabled, each live confirmed candidate is appended to `SMC_Decisions.csv` in the MT5 Common Files folder. The row records time, symbol, OB ID, direction, QUALITY_ACCEPT/QUALITY_REJECT, decision reason, total score, score band and principal quality measurements. The Journal also prints the decision and reason. The existing `SMC_Confidence.csv` remains the component-level score ledger.
 
 ## Validation checklist
 
