@@ -171,10 +171,13 @@ size — it allows the setup through or blocks it.
 | Volatility | Off (0) | Optional ATR(14) spike filter. When configured, missing ATR data blocks new entries until data is ready. |
 
 Daily and weekly limits are latched until their next server period, even if equity later
-recovers. The equity-stop halt persists across terminal restarts; if a close request fails,
-the EA keeps retrying until the position is confirmed closed. The chart status line displays
-the guard state and configured thresholds. Settings are under **Capital Protection** in EA
-Inputs, not chart-panel switches.
+recovers. If protection is first installed partway through a day or week, its baseline starts
+from equity when the guard initializes; it is not back-calculated from earlier same-period
+activity. Each chart-symbol/magic instance keeps its own baseline and losing-streak counter.
+The equity-stop halt persists across terminal restarts; if a close request fails, the EA keeps
+retrying until the position is confirmed closed. The chart status line displays the guard state
+and configured thresholds. Settings are under **Capital Protection** in EA Inputs, not
+chart-panel switches.
 
 The thresholds are protective limits, not evidence that the strategy is profitable. They must
 be tested on the intended broker and account. The previous research found that several limits
