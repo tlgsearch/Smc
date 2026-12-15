@@ -325,3 +325,8 @@ mql5  metatrader5  expert-advisor  smart-money-concepts  smc  order-block  cisd
 market-structure  break-of-structure  fair-value-gap  algorithmic-trading  trading-bot
 forex  gold  xauusd  indices  backtesting  non-repainting
 ```
+
+
+## Phase 3 — Entry quality control
+
+Confirmed HTF Order Block + LTF CISD candidates now pass through a quality decision gate before they reach the trade engine. The default minimum confidence score is 75/100. Individual controls are available in the **Entry Quality Control** EA input group. The default maximum OB age is 60 bars on the OB timeframe. Accepted and rejected candidates are recorded, with reasons, in `SMC_Decisions.csv` in MT5 Common Files when decision logging is enabled. See [Phase 3 entry quality](docs/PHASE_3_ENTRY_QUALITY.md) for the gates and validation checklist. These settings are provisional quality controls, not evidence of profitability; validate them out of sample in MT5 before live use.
