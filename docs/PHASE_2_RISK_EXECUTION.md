@@ -67,6 +67,8 @@ State is stored in terminal Global Variables with account login, magic number an
 
 Each chart-symbol/magic instance has its own baseline and consecutive-loss counter while reading account equity. This is not a central portfolio-level risk manager: separate symbol instances do not share one common period baseline or losing-streak ledger. The high-water stop requests closure only of the EA position on that chart symbol/magic; it does not liquidate other symbols or other EAs.
 
+**Manual re-arm after a high-water halt:** in MT5 press F3 (Global Variables), find this EA instance's account/magic/symbol-hash entries ending in `_halted` and `_peak`, delete those two entries, then reinitialize the EA. The peak will be seeded from current equity. Do not delete the daily/weekly baseline or consecutive-loss variables unless you deliberately intend to reset those controls too.
+
 ## 5. Visibility and configuration
 
 - Capital protection has its own **Capital Protection** group in the EA Inputs.
