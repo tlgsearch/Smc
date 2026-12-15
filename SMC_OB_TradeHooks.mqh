@@ -195,8 +195,15 @@ private:
         }
 
       riskBudgetOut=equity*m_riskPercent/100.0;
-      double oneLotLoss=0.0;
-      if(!LossAtStop(dir,1.0,entry,stop,oneLotLoss))
+      double referenceVolume=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double referenceLoss=0.0;
+      if(referenceVolume<=0.0 ||
+         !LossAtStop(dir,referenceVolume,entry,stop,referenceLoss))
+         return false;
+      // Normalize a valid minimum-volume calculation to a one-lot loss.
+      // This also works where the symbol's maximum permitted volume is below 1.0 lot.
+      double oneLotLoss=referenceLoss/referenceVolume;
+      if(!MathIsValidNumber(oneLotLoss) || oneLotLoss<=0.0)
          return false;
 
       double rawLots=riskBudgetOut/oneLotLoss;
