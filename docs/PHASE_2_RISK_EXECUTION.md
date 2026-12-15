@@ -32,7 +32,7 @@ The fixed-lot option remains available as a separate explicit mode. Risk-percent
 Before submitting an order, the EA calls `OrderCalcMargin()` at the current bid/ask for the proposed direction and volume.
 
 - It retains a 10% free-margin reserve.
-- If the requested volume does not fit, it reduces volume one broker step at a time, always rounding down.
+- If the requested volume does not fit, it uses a bounded binary search over the broker's valid volume steps to find the largest size that fits, without rounding up.
 - It refuses the entry if even the minimum permitted volume cannot fit.
 - If the margin calculation itself fails or returns invalid data, the EA refuses the entry. It does not pass an unverified volume to the broker.
 
