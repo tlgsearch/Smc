@@ -71,7 +71,7 @@ Each chart-symbol/magic instance has its own baseline and consecutive-loss count
 
 - Capital protection has its own **Capital Protection** group in the EA Inputs.
 - The control-panel status now displays whether protection is ON, the daily and weekly settings/state, losing-streak count/limit, equity-stop setting, spread setting and number of refused entries.
-- The Journal records when a limit is reached, when entries are refused, and when the equity-stop close is confirmed or is being retried.
+- The Journal records when a limit is reached, when entries are refused, and when the equity-stop close is confirmed or is being retried. Period baselines start when protection is first initialized if the EA is installed mid-period; they are not back-calculated from earlier account activity.
 - `README.md`, `presets/PACKAGES.md`, `presets/Guards/README.md` and `RISK_FRAMEWORK.md` have been updated to describe the new behaviour.
 
 **Trading itself is still enabled by the EA's existing default and by the shipped presets.** Capital protection being enabled does not make the EA signal-only. Use the Trade execution switch to turn order placement off while observing signals, and complete demo testing before considering any live use.
