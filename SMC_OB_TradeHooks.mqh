@@ -1065,23 +1065,61 @@ public:
          return;
         }
 
-      double profit=0.0;
+      // Position history is the source of truth. Include every entry/exit deal so
+      // partial closes, commission, swap and fees are reflected in the final net.
+      double grossProfit=0.0;
+      double commission=0.0;
+      double swap=0.0;
+      double fees=0.0;
+      double entryVolume=0.0;
+      double entryValue=0.0;
+      double exitVolume=0.0;
+      double exitValue=0.0;
       datetime closeTime=0;
+      string direction="UNKNOWN";
       int deals=HistoryDealsTotal();
       for(int i=0; i<deals; i++)
         {
          ulong deal=HistoryDealGetTicket(i);
          if(deal==0)
             continue;
-         profit+=HistoryDealGetDouble(deal,DEAL_PROFIT)+
-                 HistoryDealGetDouble(deal,DEAL_SWAP)+
-                 HistoryDealGetDouble(deal,DEAL_COMMISSION);
+         ENUM_DEAL_TYPE dealType=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
+         ENUM_DEAL_ENTRY dealEntry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+         double volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+         double price=HistoryDealGetDouble(deal,DEAL_PRICE);
+         grossProfit+=HistoryDealGetDouble(deal,DEAL_PROFIT);
+         commission+=HistoryDealGetDouble(deal,DEAL_COMMISSION);
+         swap+=HistoryDealGetDouble(deal,DEAL_SWAP);
+         fees+=HistoryDealGetDouble(deal,DEAL_FEE);
+
+         if(dealEntry==DEAL_ENTRY_IN &&
+            (dealType==DEAL_TYPE_BUY || dealType==DEAL_TYPE_SELL))
+           {
+            entryVolume+=volume;
+            entryValue+=volume*price;
+            direction=(dealType==DEAL_TYPE_BUY) ? "BUY" : "SELL";
+           }
+         else if((dealEntry==DEAL_ENTRY_OUT || dealEntry==DEAL_ENTRY_OUT_BY ||
+                  dealEntry==DEAL_ENTRY_INOUT) &&
+                 (dealType==DEAL_TYPE_BUY || dealType==DEAL_TYPE_SELL))
+           {
+            exitVolume+=volume;
+            exitValue+=volume*price;
+           }
+
          datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
          if(dealTime>closeTime)
             closeTime=dealTime;
         }
 
-      double realisedR=(m_openRiskMoney>0.0) ? profit/m_openRiskMoney : 0.0;
+      double netProfit=grossProfit+commission+swap+fees;
+      double entryPrice=(entryVolume>0.0) ? entryValue/entryVolume : 0.0;
+      double exitPrice=(exitVolume>0.0) ? exitValue/exitVolume : 0.0;
+      double realisedR=(m_openRiskMoney>0.0) ? netProfit/m_openRiskMoney : 0.0;
+      string brokerCompany=AccountInfoString(ACCOUNT_COMPANY);
+      string brokerServer=AccountInfoString(ACCOUNT_SERVER);
+      string accountCurrency=AccountInfoString(ACCOUNT_CURRENCY);
+
       if(StringLen(m_resultFile)>0)
         {
          if(m_resultHandle==INVALID_HANDLE)
@@ -1093,21 +1131,27 @@ public:
          if(m_resultHandle!=INVALID_HANDLE)
            {
             if(FileSize(m_resultHandle)==0)
-               FileWrite(m_resultHandle,"open_time","close_time","symbol","ob_id","score",
-                         "risk_money","profit","realised_r");
+               FileWrite(m_resultHandle,"open_time","close_time","broker_company","broker_server",
+                         "account_currency","symbol","ob_timeframe","direction","entry_volume",
+                         "entry_price","exit_price","initial_risk_price","risk_money","gross_profit",
+                         "commission","swap","fees","net_profit","realised_r","ob_id","score");
             FileSeek(m_resultHandle,0,SEEK_END);
-            FileWrite(m_resultHandle,TimeToString(m_openTime,TIME_DATE|TIME_MINUTES),
-                      TimeToString(closeTime>0 ? closeTime : TimeCurrent(),TIME_DATE|TIME_MINUTES),
-                      _Symbol,m_openObId,DoubleToString(m_openScore,1),
-                      DoubleToString(m_openRiskMoney,2),DoubleToString(profit,2),
-                      DoubleToString(realisedR,3));
+            FileWrite(m_resultHandle,TimeToString(m_openTime,TIME_DATE|TIME_SECONDS),
+                      TimeToString(closeTime>0 ? closeTime : TimeCurrent(),TIME_DATE|TIME_SECONDS),
+                      brokerCompany,brokerServer,accountCurrency,_Symbol,EnumToString(m_obTF),direction,
+                      DoubleToString(entryVolume,8),DoubleToString(entryPrice,_Digits),
+                      DoubleToString(exitPrice,_Digits),DoubleToString(m_openRiskPrice,_Digits),
+                      DoubleToString(m_openRiskMoney,2),DoubleToString(grossProfit,2),
+                      DoubleToString(commission,2),DoubleToString(swap,2),DoubleToString(fees,2),
+                      DoubleToString(netProfit,2),DoubleToString(realisedR,5),
+                      m_openObId,DoubleToString(m_openScore,1));
             FileFlush(m_resultHandle);
            }
         }
-      PrintFormat("[SMC-TRADE] closed OB #%I64d: %.2f (%.2f R), score %.1f",
-                  m_openObId,profit,realisedR,m_openScore);
+      PrintFormat("[SMC-TRADE] closed OB #%I64d %s: net %.2f (gross %.2f, costs %.2f, %.3f R), score %.1f",
+                  m_openObId,direction,netProfit,grossProfit,commission+swap+fees,realisedR,m_openScore);
       if(m_guard!=NULL)
-         m_guard.OnTradeClosed(profit);
+         m_guard.OnTradeClosed(netProfit);
       m_openPosId=0;
       m_openObId=0;
       m_openScore=0.0;

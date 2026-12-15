@@ -1,0 +1,1 @@
+run_id,pair_id,variant,broker,account_currency,symbol,timeframe_pair,date_from,date_to,period_role,deposit,execution_model,spread_model,commission_model,slippage_model,costs_verified,mt5_build,ea_commit,sensitivity_parameter,sensitivity_value,fold,trade_file
