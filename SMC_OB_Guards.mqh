@@ -121,13 +121,13 @@ private:
       return StructToTime(d);
      }
 
-   //--- Broker server week: Sunday starts the new trading week; Monday onward
-   //--- maps back to Monday 00:00 server time.
+   //--- Broker server week starts on Monday 00:00. A Sunday session belongs
+   //--- to the week about to start, so map Sunday to the following Monday.
    static datetime WeekOf(const datetime t)
      {
       MqlDateTime d;
       TimeToStruct(t,d);
-      int back=(d.day_of_week==0) ? 0 : d.day_of_week-1;
+      int back=(d.day_of_week==0) ? -1 : d.day_of_week-1;
       return DayOf(t)-back*86400;
      }
 
