@@ -73,6 +73,12 @@ private:
                           AccountInfoInteger(ACCOUNT_LOGIN),m_magic,_Symbol,key);
      }
 
+   //--- Migrate counters written by the previous magic+symbol-only key scheme.
+   string LegacyGVName(const string key) const
+     {
+      return StringFormat("SMC_GUARD_%I64d_%s_%s",m_magic,_Symbol,key);
+     }
+
    void Store(const string key,const double value) const
      {
       GlobalVariableSet(GVName(key),value);
@@ -82,6 +88,8 @@ private:
      {
       double value=0.0;
       if(GlobalVariableGet(GVName(key),value))
+         return value;
+      if(GlobalVariableGet(LegacyGVName(key),value))
          return value;
       return fallback;
      }
@@ -192,10 +200,16 @@ public:
       double equity=AccountInfoDouble(ACCOUNT_EQUITY);
       m_dayStart=(datetime)Load("dayStart",0.0);
       m_weekStart=(datetime)Load("weekStart",0.0);
-      m_dayStartEquity=Load("dayStartEquity",0.0);
-      m_weekStartEquity=Load("weekStartEquity",0.0);
       m_dayRealised=Load("dayPL",0.0);
       m_weekRealised=Load("weekPL",0.0);
+      m_dayStartEquity=Load("dayStartEquity",0.0);
+      m_weekStartEquity=Load("weekStartEquity",0.0);
+      // Older builds kept realised P/L but did not save period-start equity.
+      // Reconstruct a conservative starting baseline during the one-time upgrade.
+      if(m_dayStartEquity<=0.0 && m_dayStart>0 && DayOf(now)==m_dayStart)
+         m_dayStartEquity=MathMax(0.0,equity-m_dayRealised);
+      if(m_weekStartEquity<=0.0 && m_weekStart>0 && WeekOf(now)==m_weekStart)
+         m_weekStartEquity=MathMax(0.0,equity-m_weekRealised);
       m_peakEquity=Load("peak",0.0);
       m_consec=(int)Load("consec",0.0);
       m_lastLossTime=(datetime)Load("lastLoss",0.0);
