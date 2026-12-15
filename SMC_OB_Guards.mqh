@@ -4,9 +4,9 @@
 //|  Persistent capital and execution protection.                    |
 //|                                                                  |
 //|  Daily and weekly limits use account equity from persisted       |
-//|  server-session baselines, so floating losses count as well as   |
-//|  closed trades. A breached daily/weekly limit remains latched    |
-//|  until its next period. The high-water equity stop is sticky.   |
+//|  per-account/magic/symbol period baselines; floating P/L counts. |
+//|  First install captures the current equity as the active-period  |
+//|  baseline. Breaches remain latched until the next server period. |
 //+------------------------------------------------------------------+
 #ifndef SMC_OB_GUARDS_MQH
 #define SMC_OB_GUARDS_MQH
