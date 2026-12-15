@@ -741,6 +741,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(sparam == SMC_PANEL_PREFIX + "risk_reset_day" ||
       sparam == SMC_PANEL_PREFIX + "risk_reset_week")
      {
+      ObjectSetInteger(0,sparam,OBJPROP_STATE,false);
       bool daily=(sparam == SMC_PANEL_PREFIX + "risk_reset_day");
       string period=daily ? "DAILY" : "WEEKLY";
       double equity=AccountInfoDouble(ACCOUNT_EQUITY);
