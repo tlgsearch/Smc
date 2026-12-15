@@ -1566,7 +1566,7 @@ void TradeConfirmedSetup(const SConnEvent &e)
      {
       decision.accepted=false;
       decision.reasons="confirmed setup references an Order Block that is no longer available";
-      PrintFormat("[SMC-DECISION] REJECT OB #%I64d %s: %s",e.obId,
+      PrintFormat("[SMC-QUALITY] REJECT OB #%I64d %s: %s",e.obId,
                   e.dir==SMC_DIR_BULL ? "BUY" : "SELL",decision.reasons);
       if(InpDecisionLog)
          SMC_QualityDecisionLog(InpDecisionFile,e.obId,e.dir,e.time,conf,decision);
@@ -1593,7 +1593,7 @@ void TradeConfirmedSetup(const SConnEvent &e)
    SSMCQualitySettings quality;
    BuildQualitySettings(quality);
    bool accepted=SMC_EvaluateEntryQuality(ob,conf,e.dir,e.cisdLevel,e.price,e.sweepTime,quality,decision);
-   PrintFormat("[SMC-DECISION] %s OB #%I64d %s | score %.1f / minimum %.1f | %s",
+   PrintFormat("[SMC-QUALITY] %s OB #%I64d %s | score %.1f / minimum %.1f | %s",
                accepted ? "ACCEPT" : "REJECT",e.obId,
                e.dir==SMC_DIR_BULL ? "BUY" : "SELL",conf.total,InpMinConfidenceScore,decision.reasons);
    if(InpDecisionLog)
