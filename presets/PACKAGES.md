@@ -26,6 +26,11 @@ use. Opposite-block exit remains OFF because it was not part of the tested rule 
 | SMC_6_HighestExpectancy | 4 | 1.5 ATR | 1.5 ATR | XAUUSD only |
 | SMC_7_HighestRobustness | 4 | 2.0 ATR | 1.5 ATR | all 19 instruments |
 
+
+## Phase 3 entry quality defaults
+
+All 39 shipped `.set` presets now include the Phase 3 entry-quality controls: minimum confidence 75/100, relative strength 1.5, displacement body 55%, net impulse 2.5 ATR, maximum OB height 1.5 ATR, maximum entry age 60 OB-timeframe bars, maximum retests 2, and a 0.05 ATR directional CISD close-through. FVG and sweep are optional hard requirements and remain OFF by default. Decision logging is enabled to `SMC_Decisions.csv`. The entry-age filter is separate from `InpMaxAgeBars`, which retains its original unlimited lifecycle default. Historical performance figures documented in package notes were measured before this Phase 3 gate and must be re-tested with these settings; do not assume those figures carry over.
+
 ## Notes per package
 
 * **SMC_1_BestOverall** - Best overall AND highest robustness. IS +0.143 R / OOS +0.144 R, PF 1.34, DD 12 R, 565 trades.
