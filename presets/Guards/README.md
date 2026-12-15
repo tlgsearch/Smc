@@ -49,8 +49,10 @@ Loaded as shipped, nothing overridden but the date window:
 ## Phase 2 runtime behaviour
 
 Daily and weekly loss protection now compare **current account equity** (including floating P/L)
-with the saved equity baseline at the start of the broker server day/week. Once a period limit is
-breached, new entries remain blocked until the next period even if equity later recovers. The
+with a saved baseline for the active broker server day/week. On first initialization during an
+already-running period, the baseline is current equity at that time; it resets at the first tick
+after the next period boundary. Once breached, new entries remain blocked until the next period
+even if equity later recovers. The
 five-loss streak pauses entries until the next server day. The 12% high-water stop latches a halt
 and requests that this EA's chart-symbol/magic position be closed; failed close attempts remain
 pending and are retried until the position is confirmed closed. The spread guard reads the live
