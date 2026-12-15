@@ -54,8 +54,8 @@ The master `InpCapitalGuards` setting is now **true by default**. The same is en
 
 | Protection | Phase 2 default | Behaviour |
 |---|---:|---|
-| Daily equity loss | 2% | Blocks new entries for the rest of the broker server day after account equity reaches the loss limit from persisted day-start equity. Floating P/L counts. |
-| Weekly equity loss | 4% | Blocks new entries for the rest of the broker server week after account equity reaches the loss limit from persisted week-start equity. Floating P/L counts. |
+| Daily equity loss | 2% | Blocks new entries for the rest of the broker server day after equity reaches the limit below the period baseline. Floating P/L counts. |
+| Weekly equity loss | 4% | Blocks new entries for the rest of the broker server week after equity reaches the limit below the period baseline. Floating P/L counts. |
 | Consecutive losses | 5 | Blocks new entries until the next broker server day after five consecutive losing closes. A win or breakeven close resets the streak. |
 | Equity high-water stop | 12% | Latches a halt and requests closure of this EA's position on the chart symbol/magic when equity falls this far below the persisted peak. |
 | Spread | 3% of R | Refuses new entry when live ask/bid spread exceeds 3% of entry-to-stop distance. |
