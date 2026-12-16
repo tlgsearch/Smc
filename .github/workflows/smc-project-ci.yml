@@ -1,0 +1,39 @@
+name: SMC Project CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smc-project-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate SMC source and presets
+    runs-on: [self-hosted, linux, x64, primesecure-ci, smc]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check runner and Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          git --version
+          uname -a
+
+      - name: Check whitespace and patch integrity
+        run: git diff --check
+
+      - name: Validate MQL5 includes, self-tests and MT5 presets
+        run: python3 ci/validate_project.py
+
+      - name: Check Python research scripts compile
+        run: python3 -m py_compile research/smc_research.py research/smc_research_grid.py
