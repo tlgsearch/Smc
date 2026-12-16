@@ -7,6 +7,14 @@ if (-not $terminal -or -not (Test-Path $terminal)) { throw "MT5_TERMINAL_PATH is
 if (-not $data -or -not (Test-Path $data)) { throw "Set MT5_DATA_PATH to the active MT5 portable data directory." }
 if (-not $install -or -not (Test-Path $install)) { throw "MT5_INSTALL_PATH is missing or invalid." }
 
+# A real dedicated DEMO login is required by MT5 Strategy Tester. Never use live credentials.
+$demoLogin = $env:SMC_MT5_DEMO_LOGIN
+$demoPassword = $env:SMC_MT5_DEMO_PASSWORD
+$demoServer = $env:SMC_MT5_DEMO_SERVER
+if (-not $demoLogin -or $demoLogin -notmatch "^\d+$" -or -not $demoPassword -or -not $demoServer) {
+  throw "Missing demo-account configuration. Add GitHub Actions secrets SMC_MT5_DEMO_LOGIN, SMC_MT5_DEMO_PASSWORD, and SMC_MT5_DEMO_SERVER for a dedicated DEMO account. Do not use a live account."
+}
+
 # Compile-EA.ps1 writes the verified EX5 into build/mt5.
 $sourceEx5 = Join-Path $repo "build/mt5/SMC_OrderBlock_EA.ex5"
 if (-not (Test-Path $sourceEx5)) { throw "Compiled EA not found at $sourceEx5. Compile the EA before running self-tests." }
@@ -20,11 +28,18 @@ New-Item -ItemType Directory -Force -Path $reports | Out-Null
 $report = Join-Path $reports "smc-selftest"
 $ini = Join-Path $reports "smc-selftest.ini"
 $started = Get-Date
+
+# MT5 reads the active account from config/common.ini, not Tester/Login.
+# This file exists only on the ephemeral GitHub-hosted runner and is never uploaded.
+$configDir = Join-Path $data "config"
+New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+$commonIni = Join-Path $configDir "common.ini"
+$commonContent = "[Common]`r`nLogin=$demoLogin`r`nServer=$demoServer`r`nPassword=$demoPassword`r`n"
+[System.IO.File]::WriteAllText($commonIni, $commonContent, [System.Text.UTF8Encoding]::new($false))
+
 @"
 [Tester]
 Expert=SMC_OrderBlock_EA.ex5
-# Synthetic Strategy Tester account ID only; no broker account or credentials are used.
-Login=123456
 Symbol=EURUSD
 Period=H1
 Model=1
