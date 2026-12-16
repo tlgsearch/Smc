@@ -62,6 +62,8 @@ InpRunSelfTest=true
 InpSelfTestBars=2000
 InpEnableCISD=true
 InpConnEnable=true
+InpTrendFilter=false
+InpConnMitigationStops=false
 "@ | Set-Content -Path $ini -Encoding ASCII
 
 Write-Host "Running MT5 Strategy Tester with trading disabled and OB/CISD/connection self-tests enabled."
