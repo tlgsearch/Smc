@@ -41,7 +41,7 @@ InpRunSelfTest=true
 InpSelfTestBars=2000
 "@ | Set-Content -Path $ini -Encoding ASCII
 
-$args = @("/config:$ini")
+$args = @("/portable", "/config:$ini")
 $p = Start-Process -FilePath $terminal -ArgumentList $args -Wait -PassThru
 $testerLogs = Get-ChildItem -Path $data -Recurse -File -Include "*.log" -ErrorAction SilentlyContinue |
   Where-Object { $_.FullName -match "Tester|Agent" } |
