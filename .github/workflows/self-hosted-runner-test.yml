@@ -43,4 +43,4 @@ jobs:
             echo "Container CPU quota: $(cat /sys/fs/cgroup/cpu.max)"
           fi
       - name: Finish smoke test
-        run: echo "PASS: SMC runner accepted and completed a GitHub Actions job."
+        run: 'echo "PASS: SMC runner accepted and completed a GitHub Actions job."'
