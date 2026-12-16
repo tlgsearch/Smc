@@ -1,3 +1,4 @@
+# CI trigger: validate the repository's configured MT5 demo environment secrets.
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $terminal = $env:MT5_TERMINAL_PATH
