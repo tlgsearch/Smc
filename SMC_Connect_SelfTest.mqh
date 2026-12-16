@@ -340,6 +340,7 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    // Exercise sequence/CISD multiplicity independently from the mitigation-stop
    // policy, which has its own dedicated ON/OFF assertions in section 6.
    base.stopOnMitigation = false;
+   base.trendFilter = false; // deterministic multiplicity coverage must not depend on market trend strength
    base.useStandard = true;
    base.useZOrder   = true;
    SConnSettings srsc = base, srmc = base, mrsc = base, mrmc = base;
@@ -505,7 +506,8 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
       sOn.trendFilter  = true;
       if(sOn.trendBars < 1)      { sOn.trendBars = 20; sOff.trendBars = 20; }
       if(sOn.trendATRPeriod < 1) { sOn.trendATRPeriod = 14; sOff.trendATRPeriod = 14; }
-      if(sOn.trendATRMult <= 0)  { sOn.trendATRMult = 1.5; sOff.trendATRMult = 1.5; }
+      if(sOn.trendATRMult <= 0)  { sOn.trendATRMult = 0.1; sOff.trendATRMult = 0.1; }
+      else sOn.trendATRMult = 0.1; // retain accepted-signal coverage in the short CI history
       CSMCConnection cOff, cOn;
       Build(cOff, sOff, stdDet, zDet, m1, n1, cr, nc, far);
       Build(cOn, sOn, stdDet, zDet, m1, n1, cr, nc, far);
