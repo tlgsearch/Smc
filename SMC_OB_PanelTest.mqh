@@ -147,17 +147,19 @@ bool SMC_RunPanelTests(const bool chartAvailable)
    SMC_PanelCheck(p.OnClick(P + "cisd_rt") == SMC_PANEL_CISD, "CISD retracement -> CISD action", pass, fail);
    p.GetState(s);
 
-   //--- timeframe selectors and HTF OB -> CISD connection
-   SMC_PanelCheck(p.OnClick(P + "c_obtf") == SMC_PANEL_TIMEFRAME, "OB TF -> timeframe action (OB rescan)", pass, fail);
+   //--- combined timeframe-pair selector (HTF OB and LTF CISD move together)
+   SMC_PanelCheck(p.OnClick(P + "c_tfp") == SMC_PANEL_TIMEFRAME, "timeframe pair -> rescan action", pass, fail);
    p.GetState(s);
-   SMC_PanelCheck(s.obTF == 6 && s.cisdTF == 2, "OB TF H1 -> H4, CISD TF unchanged", pass, fail);
-   SMC_PanelCheck(p.OnClick(P + "c_cistf") == SMC_PANEL_CISD, "CISD TF -> CISD action", pass, fail);
+   SMC_PanelCheck(s.tfPair == SMC_TFP_M15_M1 && s.obTF == 3 && s.cisdTF == 1,
+                  "H1 -> M5 pair advances to M15 -> M1", pass, fail);
+   SMC_PanelCheck(p.OnClick(P + "c_tfp") == SMC_PANEL_TIMEFRAME, "timeframe pair cycles again", pass, fail);
    p.GetState(s);
-   SMC_PanelCheck(s.cisdTF == 3 && s.obTF == 6, "CISD TF M5 -> M15, OB TF unchanged", pass, fail);
-   for(int k = 0; k < 7; k++)
-      p.OnClick(P + "c_cistf");
+   SMC_PanelCheck(s.tfPair == SMC_TFP_H4_M15 && s.obTF == 6 && s.cisdTF == 3,
+                  "M15 -> M1 pair advances to H4 -> M15", pass, fail);
+   SMC_PanelCheck(p.OnClick(P + "c_tfp") == SMC_PANEL_TIMEFRAME, "timeframe pair wraps around", pass, fail);
    p.GetState(s);
-   SMC_PanelCheck(s.cisdTF == 2, "timeframe selector cycles through all 8 choices", pass, fail);
+   SMC_PanelCheck(s.tfPair == SMC_TFP_H1_M5 && s.obTF == 5 && s.cisdTF == 2,
+                  "timeframe pair cycles through all three supported pairs", pass, fail);
    SMC_PanelCheck(p.OnClick(P + "conn") == SMC_PANEL_CISD, "connection switch -> CISD action", pass, fail);
    p.GetState(s);
    SMC_PanelCheck(!s.connect && s.cisdTF == 2 && !s.cisdSweep, "connection switch flips only the connection", pass, fail);
