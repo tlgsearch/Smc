@@ -54,6 +54,7 @@ Set these machine-level environment variables to the actual paths on the host:
 
 - `METAEDITOR_PATH`: full path to `MetaEditor64.exe`
 - `MT5_TERMINAL_PATH`: full path to `terminal64.exe`
+- `MT5_DATA_PATH`: MT5 data directory for the dedicated runner account (the folder containing `MQL5`); required for manual deterministic self-test runs
 
 Typical paths are under
 `C:\Program Files\MetaTrader 5\`, but broker-branded installations may use
