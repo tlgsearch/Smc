@@ -103,7 +103,7 @@ bool SMC_RunPanelTests(const bool chartAvailable)
    d.swingLength = 5;  d.dispATRMult = 1.5; d.maxOBToBOSBars = 8; d.maxActivePerDir = 10;
    d.fvgMode = 1;      d.mitigationMode = 2; d.invalidationMode = 1;
    d.cisdSweep = true; d.cisdConfirm = true; d.cisdRetrace = true;
-   d.obTF = 5; d.cisdTF = 2; d.connect = true;          // H1 OB, M5 CISD, connected
+   d.tfPair = SMC_TFP_H1_M5; d.obTF = 5; d.cisdTF = 2; d.connect = true;          // H1 OB, M5 CISD, connected
 
    CSMCPanel p;
    p.Init(0, P, 300, 30, d); p.SetScale(100);
