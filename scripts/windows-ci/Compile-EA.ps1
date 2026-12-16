@@ -80,8 +80,8 @@ Start-Sleep -Seconds 2
 if (-not (Test-Path $log)) { throw "MetaEditor did not produce a compile log. Check terminal initialization and permissions." }
 $logText = Get-Content $log -Raw
 $logText | Write-Host
-if ($logText -match "(?im)\\b[1-9][0-9]*\\s+errors?\\b") { throw "MetaEditor reported compilation errors." }
-if ($logText -notmatch "(?im)0\\s+errors?") { throw "Could not confirm zero MetaEditor compilation errors." }
+if ($logText -match "(?im)\b[1-9][0-9]*\s+errors?\b") { throw "MetaEditor reported compilation errors." }
+if ($logText -notmatch "(?im)0\s+errors?") { throw "Could not confirm zero MetaEditor compilation errors." }
 
 $sourceEx5 = [System.IO.Path]::ChangeExtension($source, ".ex5")
 if (-not (Test-Path $sourceEx5)) { throw "Compiled EX5 was not created: $sourceEx5" }
