@@ -1,0 +1,46 @@
+name: SMC Self-Hosted Runner Test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/self-hosted-runner-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smc-self-hosted-runner-smoke-test
+  cancel-in-progress: true
+
+jobs:
+  runner-test:
+    name: Verify SMC runner
+    runs-on: [self-hosted, linux, x64, primesecure-ci, smc]
+    timeout-minutes: 5
+    steps:
+      - name: Confirm runner identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SMC self-hosted runner is executing this job."
+          echo "Runner name: ${RUNNER_NAME:-unknown}"
+          echo "Operating system: $(uname -s)"
+          echo "Architecture: $(uname -m)"
+          echo "Kernel: $(uname -r)"
+      - name: Check runner resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Disk space:"
+          df -h
+          echo "Memory:"
+          if command -v free >/dev/null 2>&1; then free -h; fi
+          if [ -r /sys/fs/cgroup/memory.max ]; then
+            echo "Container memory limit (bytes): $(cat /sys/fs/cgroup/memory.max)"
+          fi
+          if [ -r /sys/fs/cgroup/cpu.max ]; then
+            echo "Container CPU quota: $(cat /sys/fs/cgroup/cpu.max)"
+          fi
+      - name: Finish smoke test
+        run: echo "PASS: SMC runner accepted and completed a GitHub Actions job."
