@@ -340,6 +340,9 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
    // policy, which has its own dedicated ON/OFF assertions in section 6.
    base.stopOnMitigation = false;
    base.trendFilter = false; // deterministic multiplicity coverage must not depend on market trend strength
+   // Keep sequences alive long enough for the dedicated overlap assertion; this is
+   // a test-fixture horizon, not a change to the EA's production monitoring limit.
+   base.maxMonitorBars = MathMax(base.maxMonitorBars, 10000);
    base.useStandard = true;
    base.useZOrder   = true;
    SConnSettings srsc = base, srmc = base, mrsc = base, mrmc = base;
