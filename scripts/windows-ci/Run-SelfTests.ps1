@@ -2,13 +2,15 @@ $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $terminal = $env:MT5_TERMINAL_PATH
 $data = $env:MT5_DATA_PATH
+$install = $env:MT5_INSTALL_PATH
 if (-not $terminal -or -not (Test-Path $terminal)) { throw "MT5_TERMINAL_PATH is missing or invalid." }
-if (-not $data -or -not (Test-Path $data)) { throw "Set MT5_DATA_PATH to the active MT5 terminal data directory (the folder containing MQL5)." }
+if (-not $data -or -not (Test-Path $data)) { throw "Set MT5_DATA_PATH to the active MT5 portable data directory." }
+if (-not $install -or -not (Test-Path $install)) { throw "MT5_INSTALL_PATH is missing or invalid." }
 
-$sourceEx5 = Join-Path $repo "SMC_OrderBlock_EA.ex5"
-if (-not (Test-Path $sourceEx5)) { throw "Compile the EA before running self-tests." }
+# Compile-EA.ps1 writes the verified EX5 into build/mt5.
+$sourceEx5 = Join-Path $repo "build/mt5/SMC_OrderBlock_EA.ex5"
+if (-not (Test-Path $sourceEx5)) { throw "Compiled EA not found at $sourceEx5. Compile the EA before running self-tests." }
 
-# MT5_DATA_PATH must belong to the dedicated Windows runner account and a demo-only terminal profile.
 $experts = Join-Path $data "MQL5/Experts"
 New-Item -ItemType Directory -Force -Path $experts | Out-Null
 Copy-Item $sourceEx5 (Join-Path $experts "SMC_OrderBlock_EA.ex5") -Force
@@ -17,6 +19,7 @@ $reports = Join-Path $repo "build/mt5/reports"
 New-Item -ItemType Directory -Force -Path $reports | Out-Null
 $report = Join-Path $reports "smc-selftest"
 $ini = Join-Path $reports "smc-selftest.ini"
+$started = Get-Date
 @"
 [Tester]
 Expert=SMC_OrderBlock_EA.ex5
@@ -39,23 +42,45 @@ ShutdownTerminal=1
 InpEnableTrading=false
 InpRunSelfTest=true
 InpSelfTestBars=2000
+InpEnableCISD=true
+InpConnEnable=true
 "@ | Set-Content -Path $ini -Encoding ASCII
 
-$args = @("/portable", "/config:$ini")
-$p = Start-Process -FilePath $terminal -ArgumentList $args -Wait -PassThru
-$testerLogs = Get-ChildItem -Path $data -Recurse -File -Include "*.log" -ErrorAction SilentlyContinue |
-  Where-Object { $_.FullName -match "Tester|Agent" } |
-  Sort-Object LastWriteTime -Descending
-$allLogs = @($testerLogs.FullName)
-$combined = ($allLogs | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ -Raw }) -join "\`n"
-$combined | Set-Content (Join-Path $reports "combined-selftest.log")
+Write-Host "Running MT5 Strategy Tester with trading disabled and OB/CISD/connection self-tests enabled."
+$p = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -Wait -PassThru
 
-if ($combined -notmatch "\[SMC-OB\]\[TEST\].*ALL PASSED") {
-  throw "Could not find the SMC Order Block self-test ALL PASSED marker. Inspect MT5 Tester/Agent logs."
+# MT5 stores tester agent logs separately from the terminal's portable data tree.
+$logRoots = @(
+  (Join-Path $data "Tester"),
+  (Join-Path $install "Tester"),
+  (Join-Path $data "MQL5/Logs"),
+  (Join-Path $env:APPDATA "MetaQuotes/Tester"),
+  (Join-Path $env:APPDATA "MetaQuotes/Terminal")
+) | Where-Object { Test-Path $_ }
+$logs = @()
+foreach ($root in $logRoots) {
+  $logs += Get-ChildItem -Path $root -Recurse -File -Filter "*.log" -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -ge $started.AddMinutes(-2) }
 }
-if ($combined -match "\[SMC-(OB|CISD|CONN)\]\[TEST\] FAIL") {
-  throw "One or more SMC deterministic self-tests reported failures."
+$logs = $logs | Sort-Object FullName -Unique
+if (-not $logs) { throw "No fresh MT5 tester/terminal logs were produced. Tester may not have started or history was unavailable." }
+$combined = ($logs | ForEach-Object { "===== $($_.FullName) =====" + [Environment]::NewLine + (Get-Content $_.FullName -Raw) }) -join [Environment]::NewLine
+$combined | Set-Content (Join-Path $reports "combined-selftest.log")
+$combined | Write-Host
+
+# Every suite must have executed and completed. A SKIP or missing summary is not a pass.
+$required = @(
+  @{ Name = "Order Block"; Pattern = "\[SMC-OB\]\[TEST\].*ALL PASSED" },
+  @{ Name = "CISD"; Pattern = "\[SMC-CISD\]\[TEST\].*ALL PASSED" },
+  @{ Name = "Connection"; Pattern = "\[SMC-CONN\]\[TEST\].*PASSED.*[0-9]+ checks passed, 0 failed" },
+  @{ Name = "CISD panel wiring"; Pattern = "\[SMC-CISD\]\[TEST\] Panel wiring ALL PASSED" },
+  @{ Name = "Connection panel wiring"; Pattern = "\[SMC-CONN\]\[TEST\] panel wiring ALL PASSED" }
+)
+foreach ($suite in $required) {
+  if ($combined -notmatch $suite.Pattern) { throw "$($suite.Name) self-test did not produce its required passing summary. Check combined-selftest.log." }
 }
-Write-Host "PASS: SMC Order Block deterministic self-test marker found."
-Write-Host "Review combined-selftest.log for CISD, connection, and panel suite summaries."
+if ($combined -match "\[SMC-(OB|CISD|CONN)\]\[TEST\] (FAIL|.*FAILURES|SKIP)") {
+  throw "One or more SMC self-tests failed or were skipped. Inspect combined-selftest.log."
+}
 if ($p.ExitCode -ne 0) { throw "MT5 terminal exited with code $($p.ExitCode)." }
+Write-Host "PASS: Order Block, CISD, connection, and panel wiring self-tests completed with zero failures."
