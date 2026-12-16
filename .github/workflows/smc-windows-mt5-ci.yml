@@ -85,7 +85,6 @@ jobs:
         run: ./scripts/windows-ci/Compile-EA.ps1
 
       - name: Run deterministic MT5 self-tests
-        if: github.event_name == 'workflow_dispatch' && inputs.run_self_tests
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path (Join-Path $env:MT5_INSTALL_PATH "MQL5/Experts") | Out-Null
