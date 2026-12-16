@@ -337,6 +337,9 @@ bool CSMCConnSelfTest::Verify(const CSMCConnection &live, CSMCDetector *stdDet, 
 
    //--- 4. Single / Multi RETEST x Single / Multi CISD
    SConnSettings base = s;
+   // Exercise sequence/CISD multiplicity independently from the mitigation-stop
+   // policy, which has its own dedicated ON/OFF assertions in section 6.
+   base.stopOnMitigation = false;
    base.useStandard = true;
    base.useZOrder   = true;
    SConnSettings srsc = base, srmc = base, mrsc = base, mrmc = base;
