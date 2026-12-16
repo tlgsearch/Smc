@@ -27,14 +27,14 @@ def main() -> None:
 
     source = EA.read_text(encoding="utf-8", errors="replace")
     declared_inputs = set(re.findall(
-        r"^\\s*input\\s+(?!group\\b)[A-Za-z_][A-Za-z0-9_<>]*\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=",
+        r"^\s*input\s+(?!group\b)[A-Za-z_][A-Za-z0-9_<>]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*=",
         source,
         re.MULTILINE,
     ))
     if not declared_inputs:
         fail("no EA input declarations were detected")
 
-    include_names = re.findall(r'^\\s*#include\\s+"([^"]+)"', source, re.MULTILINE)
+    include_names = re.findall(r'^\s*#include\s+"([^"]+)"', source, re.MULTILINE)
     missing = [name for name in include_names if not (ROOT / name).is_file()]
     if missing:
         fail("missing local MQL5 include(s): " + ", ".join(missing))
