@@ -15,10 +15,8 @@ The hosted machine is discarded after the job.
 - Pushes to `main` that change MQL5 source/include files, Windows CI scripts,
   or this workflow automatically run installation and compilation.
 - Manual runs are available from **Actions → SMC Windows MT5 CI → Run workflow**.
-- The optional Strategy Tester self-test is disabled by default. Enable
-  `run_self_tests` only when the test terminal can access the required symbol
-  history. The workflow uses an isolated portable MT5 profile and keeps
-  `InpEnableTrading=false`.
+- The Strategy Tester requires a dedicated broker DEMO account. Configure GitHub Actions secrets `SMC_MT5_DEMO_LOGIN`, `SMC_MT5_DEMO_PASSWORD`, and `SMC_MT5_DEMO_SERVER`. Never use live-account credentials.
+- Credentials are written only to the temporary runner MT5 `config/common.ini`; that file is not uploaded. The EA runs with `InpEnableTrading=false`.
 - Build output and logs are uploaded as
   `smc-mt5-build-<run number>` for 14 days.
 
