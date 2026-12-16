@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       run_self_tests:
-        description: Run MT5 Strategy Tester self-tests after compilation
+        description: Run MT5 Strategy Tester self-tests (requires available test history)
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -25,32 +25,57 @@ concurrency:
 
 jobs:
   compile:
-    name: Compile EA with MetaEditor
-    runs-on: [self-hosted, windows, x64, primesecure-ci, smc, mt5]
-    timeout-minutes: 20
+    name: Install MT5 and compile EA
+    runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install MetaTrader 5 and configure toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installDir = Join-Path $env:RUNNER_TEMP "MetaTrader5"
+          $installer = Join-Path $env:RUNNER_TEMP "mt5setup.exe"
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+
+          $downloadUrl = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
+          if (-not (Test-Path $installer) -or (Get-Item $installer).Length -lt 100KB) {
+            throw "MetaTrader 5 installer download is missing or unexpectedly small."
+          }
+
+          $arguments = "/auto /path:`"$installDir`""
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "MetaTrader 5 unattended installer failed with exit code $($process.ExitCode)."
+          }
+
+          $editor = Get-ChildItem -Path $installDir -Filter "metaeditor64.exe" -Recurse -File |
+            Select-Object -First 1
+          $terminal = Get-ChildItem -Path $installDir -Filter "terminal64.exe" -Recurse -File |
+            Select-Object -First 1
+          if (-not $editor -or -not $terminal) {
+            throw "MetaTrader installation completed but MetaEditor64.exe or terminal64.exe was not found under $installDir."
+          }
+
+          "METAEDITOR_PATH=$($editor.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MT5_TERMINAL_PATH=$($terminal.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MT5_DATA_PATH=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MT5_INSTALL_PATH=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Installed MetaTrader 5 under $installDir"
+          Write-Host "MetaEditor: $($editor.FullName)"
+          Write-Host "Terminal: $($terminal.FullName)"
 
       - name: Verify MT5 toolchain
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not $env:METAEDITOR_PATH -or -not (Test-Path $env:METAEDITOR_PATH)) {
-            throw "Set METAEDITOR_PATH on the Windows runner to the full MetaEditor64.exe path."
-          }
-          if (-not $env:MT5_TERMINAL_PATH -or -not (Test-Path $env:MT5_TERMINAL_PATH)) {
-            throw "Set MT5_TERMINAL_PATH on the Windows runner to the full terminal64.exe path."
-          }
+          if (-not (Test-Path $env:METAEDITOR_PATH)) { throw "MetaEditor executable not found." }
+          if (-not (Test-Path $env:MT5_TERMINAL_PATH)) { throw "MT5 terminal executable not found." }
           Write-Host "MetaEditor: $env:METAEDITOR_PATH"
           Write-Host "Terminal: $env:MT5_TERMINAL_PATH"
-          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.run_self_tests }}" -eq "true") {
-            if (-not $env:MT5_DATA_PATH -or -not (Test-Path $env:MT5_DATA_PATH)) {
-              throw "Set MT5_DATA_PATH to the dedicated demo MT5 data directory before running self-tests."
-            }
-          }
-          & $env:METAEDITOR_PATH /?
-          if ($LASTEXITCODE -ne 0) { Write-Warning "MetaEditor help returned exit code $LASTEXITCODE; compile step is authoritative." }
 
       - name: Compile Expert Advisor
         shell: pwsh
@@ -59,7 +84,9 @@ jobs:
       - name: Run deterministic MT5 self-tests
         if: github.event_name == 'workflow_dispatch' && inputs.run_self_tests
         shell: pwsh
-        run: ./scripts/windows-ci/Run-SelfTests.ps1
+        run: |
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:MT5_INSTALL_PATH "MQL5/Experts") | Out-Null
+          ./scripts/windows-ci/Run-SelfTests.ps1
 
       - name: Upload compiled EA and logs
         if: always()
