@@ -44,6 +44,11 @@ jobs:
           }
           Write-Host "MetaEditor: $env:METAEDITOR_PATH"
           Write-Host "Terminal: $env:MT5_TERMINAL_PATH"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.run_self_tests }}" -eq "true") {
+            if (-not $env:MT5_DATA_PATH -or -not (Test-Path $env:MT5_DATA_PATH)) {
+              throw "Set MT5_DATA_PATH to the dedicated demo MT5 data directory before running self-tests."
+            }
+          }
           & $env:METAEDITOR_PATH /?
           if ($LASTEXITCODE -ne 0) { Write-Warning "MetaEditor help returned exit code $LASTEXITCODE; compile step is authoritative." }
 
