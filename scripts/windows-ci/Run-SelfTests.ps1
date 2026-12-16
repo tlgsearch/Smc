@@ -23,6 +23,8 @@ $started = Get-Date
 @"
 [Tester]
 Expert=SMC_OrderBlock_EA.ex5
+# Synthetic Strategy Tester account ID only; no broker account or credentials are used.
+Login=123456
 Symbol=EURUSD
 Period=H1
 Model=1
