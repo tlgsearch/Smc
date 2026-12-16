@@ -370,6 +370,17 @@ void CSMCCISDSelfTest::TestActivationGate(void)
    Run(e, s, c, ArraySize(c) - 1);
    Check(FindConfirmed(e, SMC_DIR_BULL, x) == 0, "series that began before activation is ignored");
 
+   //--- HTF OB -> LTF CISD: retain a series that started before activation,
+   //--- but require its confirmation close to occur at/after activation.
+   Settings(s);
+   s.activationTime = c[iR1 + 1].time;
+   s.activationMode = CISD_ACT_CONFIRM_AFTER;
+   Run(e, s, c, ArraySize(c) - 1);
+   Check(FindConfirmed(e, SMC_DIR_BULL, x) == 1 &&
+         x.seriesStartTime < s.activationTime &&
+         x.confirmTime >= s.activationTime,
+         "CONFIRM_AFTER: pre-activation series can confirm only after activation");
+
    Settings(s);
    s.activationTime = c[iG1].time;
    Run(e, s, c, ArraySize(c) - 1);
