@@ -433,7 +433,7 @@ void BuildCISDSettings(SCISDSettings &s)
    g_panel.GetState(p);
    ZeroMemory(s);
    s.timeframe         = g_cisdTF;
-   s.useSweep          = p.cisdSweep;
+   s.useSweep          = (p.cisdSweep || InpEntryRequireLiquiditySweep);
    s.useConfirm        = p.cisdConfirm;
    s.useRetrace        = p.cisdRetrace;
    s.swingLength       = InpCISDSwingLength;
