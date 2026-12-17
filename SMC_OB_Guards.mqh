@@ -506,15 +506,19 @@ public:
       return true;
      }
 
-   void ClearHalt(void)
+   bool ClearHalt(void)
      {
-      if(!m_halted)
-         return;
+      if(!m_ready || !m_on || !m_halted)
+         return false;
+      double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+      if(equity<=0.0)
+         return false;
       m_halted=false;
       m_flatten=false;
-      m_peakEquity=AccountInfoDouble(ACCOUNT_EQUITY);
-      Print("[SMC-GUARD] high-water halt cleared manually; peak reset to current equity");
+      m_peakEquity=equity;
+      PrintFormat("[SMC-GUARD][MANUAL RESET] high-water equity halt cleared at equity %.2f; peak reset to current equity. Daily and weekly locks are unchanged.",equity);
       Persist();
+      return true;
      }
 
    string Settings(void) const
