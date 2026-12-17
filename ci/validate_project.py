@@ -67,6 +67,30 @@ def main() -> None:
         fail("deferred entries must expire against the original CISD confirmation window")
     print("PASS: market-closed entry retries are bounded, signal-expiring, and serviced on tick/timer")
 
+    journal_fields = (
+        "position_id", "direction", "entry_price", "initial_sl", "initial_tp", "exit_price",
+        "exit_reason", "cisd_id", "confidence_trend", "confidence_quality",
+        "confidence_impulse", "confidence_freshness", "confidence_retest", "confidence_height",
+        "confidence_fvg", "confidence_cisd", "confidence_spread", "confidence_session",
+        "confidence_sweep", "atr", "spread_points", "server_session_bucket",
+        "mae_price", "mfe_price", "mae_r", "mfe_r", "gross_profit", "commission",
+        "swap", "fee", "net_profit", "realised_r", "metadata_status",
+    )
+    missing_journal = [field for field in journal_fields if f'"{field}"' not in trade_source]
+    if missing_journal:
+        fail("detailed trade journal is missing fields: " + ", ".join(missing_journal))
+    for required in (
+        "RunResultJournalSelfTest", "UpdateOpenExcursions", "DealReasonText",
+        "DEAL_FEE", "m_openRiskPrice", "equity_stop", "opposite_ob_target",
+        "opposite_ob_retest", "SMC_Results_v2.csv",
+    ):
+        haystack = trade_source + source
+        if required not in haystack:
+            fail(f"trade journal diagnostic requirement missing: {required}")
+    if "g_trade.RunResultJournalSelfTest()" not in source:
+        fail("result journal self-test is not wired into the EA startup self-test")
+    print("PASS: detailed trade journal covers entry/exit, score components, excursions and trading costs")
+
     presets = sorted((ROOT / "presets").rglob("*.set"))
     if not presets:
         fail("no MT5 .set presets found")
