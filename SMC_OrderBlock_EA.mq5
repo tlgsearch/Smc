@@ -1579,19 +1579,20 @@ void TradeConfirmedSetup(const SConnEvent &e)
         }
    }
 
-   //--- Retrieve the exact CISD record attached to this OB/retest sequence.
-   //--- Missing metadata fails closed when the stronger-CISD filter is enabled.
+   //--- Retrieve the exact CISD confirmation snapshot linked to this event.
+   //--- The hit ledger is keyed by sequence and CISD identity and avoids
+   //--- relying on the mutable sequence summary for confirmation metadata.
    SCISD setupCISD;
    ZeroMemory(setupCISD);
    if(InpEntryRequireStrongCISD)
      {
-      for(int q=0; q<g_conn.SeqCount(); q++)
+      SConnCISDHit matchingHits[];
+      int hitCount=g_conn.HitsOfSeq(e.seqId,matchingHits);
+      for(int h=0; h<hitCount; h++)
         {
-         SConnSeq seq;
-         if(g_conn.GetSeq(q,seq) && seq.id==e.seqId && seq.obId==e.obId &&
-            seq.cisdId==e.cisdId && seq.hasCISD)
+         if(matchingHits[h].obId==e.obId && matchingHits[h].cisdId==e.cisdId)
            {
-            setupCISD=seq.cisd;
+            setupCISD=matchingHits[h].cisd;
             break;
            }
         }
