@@ -155,6 +155,19 @@ jobs:
           SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: ./scripts/windows-ci/Run-Phase2-CISD-OOS.ps1
 
+      - name: Stage compiled EA binary for repository publication
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $compiled = Join-Path $env:GITHUB_WORKSPACE "build/mt5/SMC_OrderBlock_EA.ex5"
+          $tracked = Join-Path $env:GITHUB_WORKSPACE "SMC_OrderBlock_EA.ex5"
+          if (-not (Test-Path $compiled)) { throw "Compiled EA binary is missing: $compiled" }
+          Copy-Item -LiteralPath $compiled -Destination $tracked -Force
+          $sourceHash = (Get-FileHash -LiteralPath $compiled -Algorithm SHA256).Hash
+          $trackedHash = (Get-FileHash -LiteralPath $tracked -Algorithm SHA256).Hash
+          if ($sourceHash -ne $trackedHash) { throw "Staged EX5 hash does not match compiled output." }
+          Write-Host "PASS: staged compiled EX5 SHA256 $sourceHash"
       - name: Open PR to publish the freshly compiled EA binary
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: peter-evans/create-pull-request@v7
