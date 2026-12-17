@@ -30,7 +30,7 @@ def count_mql_arguments(fragment: str) -> int:
         if quoted:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == '"':
                 quoted = False
@@ -107,11 +107,11 @@ def main() -> None:
         fail("detailed trade journal is missing fields: " + ", ".join(missing_journal))
 
     header_call = re.search(
-        r'FileWrite\\(m_resultHandle,("position_id"[\\s\\S]*?)\\);',
+        r'FileWrite\(m_resultHandle,("position_id"[\s\S]*?)\);',
         trade_source,
     )
     row_call = re.search(
-        r'uint written=FileWrite\\(m_resultHandle,([\\s\\S]*?)\\);\\s*FileFlush',
+        r'uint written=FileWrite\(m_resultHandle,([\s\S]*?)\);\s*FileFlush',
         trade_source,
     )
     if not header_call or not row_call:
