@@ -136,6 +136,7 @@ def main() -> None:
         "confidence_sweep", "atr", "spread_points", "server_hour", "server_session_bucket",
         "mae_price", "mfe_price", "mae_r", "mfe_r", "risk_money", "gross_profit",
         "commission", "swap", "fee", "net_profit", "realised_r", "metadata_status",
+        "confidence_trend_score", "market_trend", "atr_ratio", "volatility_band",
     )
     missing_journal = [field for field in journal_fields if f'"{field}"' not in trade_source]
     if missing_journal:
@@ -153,7 +154,7 @@ def main() -> None:
         fail("trade journal header or data-row FileWrite call is missing")
     actual_header = re.findall(r'"([^"]+)"', header_call.group(1))
     if tuple(actual_header) != journal_fields:
-        fail("trade journal header order does not match the documented 41-column schema")
+        fail("trade journal header order does not match the documented 45-column schema")
     if count_mql_arguments(row_call.group(1)) != len(journal_fields):
         fail("trade journal data row does not write exactly one value per header column")
     if len(set(actual_header)) != len(actual_header):
@@ -169,6 +170,33 @@ def main() -> None:
     if "g_trade.RunResultJournalSelfTest()" not in source:
         fail("result journal self-test is not wired into the EA startup self-test")
     print("PASS: detailed trade journal covers entry/exit, score components, excursions and trading costs")
+
+    confidence_source = (ROOT / "SMC_OB_Confidence.mqh").read_text(encoding="utf-8", errors="replace")
+    confidence_requirements = (
+        'input bool                       InpConfidenceMinScoreEnabled = false;',
+        'input double                     InpConfidenceMinScore = 60.0;',
+        'SMC_ConfidencePasses(setupScore,InpConfidenceMinScoreEnabled,InpConfidenceMinScore)',
+        'SMC_RunConfidenceSelfTests()',
+        'SMC_GetClosedATRRatio(_Symbol,g_cisdTF,InpATRPeriod,InpEntryATRAvgBars,atrRatio)',
+        'SMC_ConfidenceTrendDirection',
+        'SMC_ConfidenceVolatilityBand',
+        '"market_trend", "atr_ratio", "volatility_band"',
+    )
+    for required in confidence_requirements:
+        if required not in source + trade_source + confidence_source:
+            fail(f"Phase 4 confidence scoring requirement missing: {required}")
+    if "InpConfidenceMinScoreEnabled = false" not in source:
+        fail("Phase 4 minimum score restriction must remain disabled by default")
+    analysis_script = ROOT / "research" / "phase4_confidence_analysis.py"
+    analysis_tests = ROOT / "ci" / "test_phase4_confidence_analysis.py"
+    if not analysis_script.is_file() or not analysis_tests.is_file():
+        fail("Phase 4 confidence analysis script or unit tests are missing")
+    analysis_source = analysis_script.read_text(encoding="utf-8", errors="replace")
+    for required in ("chronological_holdout", "profit_factor_r", "server_session_bucket",
+                     "volatility_band", "market_trend", "score_bucket"):
+        if required not in analysis_source:
+            fail(f"Phase 4 analysis missing required view or metric: {required}")
+    print("PASS: Phase 4 confidence metadata, disabled-by-default score gate and analysis tooling are wired")
 
     presets = sorted((ROOT / "presets").rglob("*.set"))
     if not presets:
