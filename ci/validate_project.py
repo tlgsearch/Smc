@@ -108,6 +108,7 @@ def main() -> None:
             fail(f"Phase 2 filter {name} must be an independently switchable OFF-by-default input")
     print("PASS: six independent Phase 2 entry filters are implemented, self-tested and OFF by default")
 
+    trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
     guard_source = (ROOT / "SMC_OB_Guards.mqh").read_text(encoding="utf-8", errors="replace")
     demo_requirements = (
         "InpRequireDemoAccount = true",
@@ -131,7 +132,6 @@ def main() -> None:
             fail(f"Phase 5 deterministic capital-guard coverage missing: {required}")
     print("PASS: Phase 5 demo-only execution gate, broker preflight, durable state and risk guard tests are wired")
 
-    trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
     retry_requirements = (
         "TRADE_RETCODE_MARKET_CLOSED",
         "m_deferredNextAttempt=now+30",
@@ -311,8 +311,10 @@ def main() -> None:
     expected_diff = {"InpMagic", "InpTargetRR", "InpConfidenceFile", "InpResultFile", "InpConfigProfile"}
     if phase5_diff != expected_diff:
         fail(f"Phase 5 paired presets differ beyond allowed lane isolation fields: {sorted(phase5_diff)}")
-    if "compare_rr_forward.py" not in str(ROOT / "research" / "forward-validation" / "compare_rr_forward.py"):
-        fail("Phase 5 paired forward comparison tool is missing")
+    rr_report_tool = ROOT / "research" / "forward-validation" / "compare_rr_forward.py"
+    rr_report_tests = ROOT / "ci" / "test_phase5_forward_configs.py"
+    if not rr_report_tool.is_file() or not rr_report_tests.is_file():
+        fail("Phase 5 forward comparison tool or tests are missing")
     print("PASS: Phase 5 1:1/1.25:1 demo presets have matched risk, distinct magic/journals and isolated RR setting")
 
     # Stronger-CISD calibration must distinguish missing event metadata from a
