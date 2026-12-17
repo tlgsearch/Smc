@@ -54,6 +54,8 @@ struct SSMCConfidence
    double            spreadPctOfR;
    int               hour;
    double            sweepAgeBars;
+   double            volatilityRatio;       // current closed ATR / preceding average ATR
+   bool              volatilityRatioReady;
   };
 
 //--- 0 at lo, 1 at hi, flat outside
@@ -141,6 +143,58 @@ SSMCConfidence SMC_Confidence(const SOrderBlock &ob, const double trendScore, co
    return c;
   }
 
+//--- signed OB-timeframe displacement: positive is bullish, negative bearish.
+//--- Zero means the filter was off or the underlying trend score was unavailable.
+string SMC_ConfidenceTrendDirection(const double signedTrendScore)
+  {
+   if(!MathIsValidNumber(signedTrendScore) || MathAbs(signedTrendScore)<0.000001)
+      return "neutral_or_unfiltered";
+   return (signedTrendScore>0.0 ? "bullish" : "bearish");
+  }
+
+//--- volatility buckets are descriptive only; they never gate an entry.
+string SMC_ConfidenceVolatilityBand(const bool ready,const double ratio)
+  {
+   if(!ready || !MathIsValidNumber(ratio) || ratio<=0.0)
+      return "unavailable";
+   if(ratio<0.8)
+      return "low";
+   if(ratio<=1.2)
+      return "normal";
+   return "high";
+  }
+
+//--- The optional gate is OFF unless explicitly enabled. Reject invalid values closed.
+bool SMC_ConfidencePasses(const double score,const bool enabled,const double minimumScore)
+  {
+   if(!enabled)
+      return true;
+   if(!MathIsValidNumber(score) || !MathIsValidNumber(minimumScore) ||
+      minimumScore<0.0 || minimumScore>100.0)
+      return false;
+   return (score>=minimumScore);
+  }
+
+//--- deterministic checks for descriptive labels and disabled-by-default policy.
+bool SMC_RunConfidenceSelfTests(void)
+  {
+   bool ok=true;
+   ok=ok && SMC_ConfidenceTrendDirection(1.25)=="bullish";
+   ok=ok && SMC_ConfidenceTrendDirection(-0.75)=="bearish";
+   ok=ok && SMC_ConfidenceTrendDirection(0.0)=="neutral_or_unfiltered";
+   ok=ok && SMC_ConfidenceVolatilityBand(false,1.0)=="unavailable";
+   ok=ok && SMC_ConfidenceVolatilityBand(true,0.7)=="low";
+   ok=ok && SMC_ConfidenceVolatilityBand(true,1.0)=="normal";
+   ok=ok && SMC_ConfidenceVolatilityBand(true,1.3)=="high";
+   ok=ok && SMC_ConfidencePasses(40.0,false,75.0);
+   ok=ok && SMC_ConfidencePasses(75.0,true,75.0);
+   ok=ok && !SMC_ConfidencePasses(74.9,true,75.0);
+   ok=ok && !SMC_ConfidencePasses(75.0,true,101.0);
+   Print("[SMC-SCORE][TEST] Phase 4 confidence classification and optional gate ",
+         ok ? "PASSED" : "FAILED");
+   return ok;
+  }
+
 //--- the band the score falls in, named the way the framework names it
 string SMC_ConfidenceBand(const double score)
   {
@@ -192,7 +246,7 @@ void SMC_ConfidenceLog(const string file, const SSMCConfidence &c, const long ob
                 "trend", "quality", "impulse", "freshness", "retest", "height", "fvg", "cisd",
                 "spread", "session", "sweep", "trend_score", "rel_strength", "body_pct", "impulse_atr",
                 "age_bars", "retest_no", "zone_atr", "confirm_beyond_atr", "spread_pct_of_r", "hour",
-                "sweep_age_bars");
+                "sweep_age_bars", "market_trend", "atr_ratio", "volatility_band");
    FileSeek(h, 0, SEEK_END);
    FileWrite(h, TimeToString(signalTime, TIME_DATE | TIME_MINUTES), _Symbol, obId,
              dir == SMC_DIR_BULL ? "BUY" : "SELL",
@@ -206,7 +260,10 @@ void SMC_ConfidenceLog(const string file, const SSMCConfidence &c, const long ob
              DoubleToString(c.bodyPct, 2), DoubleToString(c.impulseATR, 3),
              DoubleToString(c.ageBars, 1), c.retestNo, DoubleToString(c.zoneATR, 3),
              DoubleToString(c.confirmBeyondATR, 3), DoubleToString(c.spreadPctOfR, 4), c.hour,
-             DoubleToString(c.sweepAgeBars, 1));
+             DoubleToString(c.sweepAgeBars, 1),
+             SMC_ConfidenceTrendDirection(c.trendScore),
+             c.volatilityRatioReady ? DoubleToString(c.volatilityRatio, 3) : "",
+             SMC_ConfidenceVolatilityBand(c.volatilityRatioReady,c.volatilityRatio));
    FileFlush(h);
   }
 
