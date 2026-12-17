@@ -231,30 +231,48 @@ foreach ($root in $logRoots) {
   }
 }
 
-Write-Host "Starting strict real-tick XAUUSD test: $symbol H1, $($tickFrom.ToString('yyyy.MM.dd')) through $($tickTo.ToString('yyyy.MM.dd'))."
+Write-Host "Starting XAUUSD real-tick-window test: $symbol H1, $($tickFrom.ToString('yyyy.MM.dd')) through $($tickTo.ToString('yyyy.MM.dd'))."
 $strictStarted = Get-Date
 $strictProcess = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$strictIni") -Wait -PassThru
 $strictCombined = Get-TesterJournalText -Started $strictStarted -PriorLineCounts $priorLineCounts
 $strictCombinedPath = Join-Path $reports "combined-xauusd-real-ticks-backtest.log"
 $strictCombined | Set-Content -Path $strictCombinedPath
 
-$strictStats = Get-TesterSummary -Journal $strictCombined -Label "Strict real-tick XAUUSD run"
+$strictStats = Get-TesterSummary -Journal $strictCombined -Label "Real-tick-window XAUUSD run"
 $strictEvidence = Assert-TradeEvidence -Journal $strictCombined -Label "Strict real-tick XAUUSD run" -TesterTrades $strictStats.Trades
-if ($strictProcess.ExitCode -ne 0) { throw "Strict real-tick XAUUSD tester exited with code $($strictProcess.ExitCode)." }
-if ($strictCombined -notmatch '(?i)Test passed in') { throw "Strict real-tick XAUUSD tester did not log a completed test." }
+if ($strictProcess.ExitCode -ne 0) { throw "Real-tick-window XAUUSD tester exited with code $($strictProcess.ExitCode)." }
+if ($strictCombined -notmatch '(?i)Test passed in') { throw "Real-tick-window XAUUSD tester did not log a completed test." }
 if ($strictCombined -notmatch ([regex]::Escape("$symbol,H1") + '.*generating based on real ticks')) {
-  throw "Strict XAUUSD tester did not confirm the real-tick modelling mode."
+  throw "Real-tick-window XAUUSD tester did not confirm the real-tick modelling mode."
 }
 $expectedDates = "from {0} 00:00 to {1} 00:00" -f $tickFrom.ToString('yyyy.MM.dd'), $tickTo.ToString('yyyy.MM.dd')
 $testStartLine = @($strictCombined -split '\r?\n' | Where-Object {
   $_.Contains("$symbol,H1: testing of Experts") -and $_.Contains($expectedDates)
 })
 if ($testStartLine.Count -lt 1) {
-  throw "Strict XAUUSD tester journal does not show the exact synchronized tick-history date window ($expectedDates)."
+  throw "Real-tick-window XAUUSD tester journal does not show the exact synchronized tick-history date window ($expectedDates)."
+}
+
+# MT5 can generate ticks for minute gaps even within its synchronized tick window.
+# Measure and report those gaps rather than claiming 100% real-tick coverage.
+$gapPattern = 'Ticks\s+' + [regex]::Escape($symbol) + '\s+:.*real ticks absent for (\d+) minutes of (\d+) total minute bars, every tick generation used'
+$gapMatch = [regex]::Match($strictCombined, $gapPattern)
+if (-not $gapMatch.Success) {
+  throw "The real-tick-window journal did not provide missing-tick coverage statistics."
+}
+$missingTickMinutes = [int]::Parse($gapMatch.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+$totalTickMinutes = [int]::Parse($gapMatch.Groups[2].Value, [Globalization.CultureInfo]::InvariantCulture)
+if ($totalTickMinutes -le 0 -or $missingTickMinutes -lt 0 -or $missingTickMinutes -gt $totalTickMinutes) {
+  throw "MT5 reported invalid real-tick coverage statistics."
+}
+$realTickCoveragePct = 100.0 * (1.0 - ($missingTickMinutes / [double]$totalTickMinutes))
+if ($realTickCoveragePct -lt 99.0) {
+  throw "Real-tick-window coverage is only $([math]::Round($realTickCoveragePct, 3))%, below the required 99.0% threshold."
 }
 
 Write-Host "Broker real-tick history available: $($tickFrom.ToString('yyyy.MM.dd')) through $($tickTo.ToString('yyyy.MM.dd'))."
-Write-Host "Full-period XAUUSD result may include generated ticks before this window; the second run is bounded to synchronized broker ticks."
-Write-Host "Strict real-tick XAUUSD summary: profit=$($strictStats.Profit) trades=$($strictStats.Trades) winrate=$($strictStats.WinRate)% PF=$($strictStats.ProfitFactor) equityDD=$($strictStats.Drawdown) ($($strictStats.DrawdownPct)%)."
-Write-Host "Strict real-tick unique confirmed entries=$($strictEvidence.Entries); entries with SL+TP=$($strictEvidence.WithSLTP); 0.01-lot sizing confirmations=$($strictEvidence.FixedLot)."
-Write-Host "PASS: both full-period and strict real-tick-window XAUUSD historical simulations passed execution evidence checks. This is not proof of future profitability."
+Write-Host "Full-period XAUUSD result may include generated ticks before this window; the second run is restricted to the synchronized tick dates."
+Write-Host "Real-tick-window coverage: $([math]::Round($realTickCoveragePct, 3))% ($missingTickMinutes missing minutes out of $totalTickMinutes minute bars; MT5 generated ticks for those gaps)."
+Write-Host "Real-tick-window XAUUSD summary: profit=$($strictStats.Profit) trades=$($strictStats.Trades) winrate=$($strictStats.WinRate)% PF=$($strictStats.ProfitFactor) equityDD=$($strictStats.Drawdown) ($($strictStats.DrawdownPct)%)."
+Write-Host "Real-tick-window unique confirmed entries=$($strictEvidence.Entries); entries with SL+TP=$($strictEvidence.WithSLTP); 0.01-lot sizing confirmations=$($strictEvidence.FixedLot)."
+Write-Host "PASS: full-period and at-least-99%-real-tick-window XAUUSD historical simulations passed execution evidence checks. These are simulations, not proof of future profitability."
