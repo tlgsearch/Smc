@@ -546,6 +546,16 @@ bool ValidateInputs(void)
        err += "Phase 2 ATR ratio bounds must satisfy 0 < minimum < maximum <= 10. ";
     if(InpEntryATRAvgBars<20 || InpEntryATRAvgBars>500) err += "Phase 2 ATR average bars must be 20..500. ";
     if(InpEntrySecondTFEMAPeriod<2 || InpEntrySecondTFEMAPeriod>500) err += "Phase 2 second-TF EMA period must be 2..500. ";
+   if(InpBreakEven && InpBreakEvenUseATR && (InpBreakEvenATRMult<=0.0 || InpBreakEvenATRMult>10.0))
+      err += "Phase 3 ATR break-even multiplier must be > 0 and <= 10. ";
+   if(InpBreakEven && InpBreakEvenBufferPoints<0)
+      err += "Phase 3 break-even buffer points must be >= 0. ";
+   if(InpPartialProfitTaking && (InpPartialProfitAtR<=0.0 || InpPartialProfitAtR>10.0))
+      err += "Phase 3 partial-profit trigger must be > 0R and <= 10R. ";
+   if(InpPartialProfitTaking && (InpPartialProfitClosePercent<=0.0 || InpPartialProfitClosePercent>=100.0))
+      err += "Phase 3 partial-profit close percentage must be > 0 and < 100. ";
+   if(InpStructureTrailing && InpStructureTrailBufferPoints<0)
+      err += "Phase 3 structure-trailing buffer points must be >= 0. ";
    if(err != "")
      {
       Print("[SMC-OB] Invalid inputs: ", err);
