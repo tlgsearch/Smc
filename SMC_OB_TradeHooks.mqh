@@ -1470,6 +1470,28 @@ public:
       return ok;
      }
 
+   bool RunManagementSelfTests(void) const
+     {
+      double closeVolume=0.0,remainingVolume=0.0;
+      bool halfClose=PartialCloseVolume(0.02,50.0,0.01,0.01,closeVolume,remainingVolume) &&
+                     MathAbs(closeVolume-0.01)<1e-9 &&
+                     MathAbs(remainingVolume-0.01)<1e-9;
+      double rejectedClose=0.0,rejectedRemaining=0.0;
+      bool protectsMinimum=!PartialCloseVolume(0.01,50.0,0.01,0.01,
+                                                rejectedClose,rejectedRemaining);
+      bool thirds=PartialCloseVolume(0.03,33.33,0.01,0.01,closeVolume,remainingVolume) &&
+                  MathAbs(closeVolume-0.01)<1e-9 &&
+                  MathAbs(remainingVolume-0.02)<1e-9;
+      bool validInputs=(m_beATRMult>0.0 && m_partialAtR>0.0 &&
+                        m_partialClosePct>0.0 && m_partialClosePct<100.0 &&
+                        m_structureTrailBufferPoints>=0);
+      bool ok=halfClose && protectsMinimum && thirds && validInputs;
+      Print("[SMC-TRADE][TEST] Phase 3 management calculations ",
+            ok ? "PASSED" : "FAILED",
+            " (partial 0.02->0.01+0.01, minimum-volume protection, bounded percentages)");
+      return ok;
+     }
+
    bool RunDeferredRetrySelfTest(void) const
      {
       bool ok=IsMarketClosedRetcode(TRADE_RETCODE_MARKET_CLOSED) &&
