@@ -343,6 +343,35 @@ bool SMC_RunEntryFilterSelfTests(void)
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL weak-CISD rejection"); }
    cisd.confirmPrice=101.4;
 
+   //--- Calibration regression: one-candle CISDs are valid records. A 0.05 ATR
+   //--- threshold must pass a 0.05 ATR extension when the configured series
+   //--- minimum is one; requiring two candles must report a series-length gate.
+   cisd.seriesCount=1;
+   cisd.confirmPrice=101.1;
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
+                           false,true,0.05,1,false,10,
+                           false,0.50,false,0.50,2.00,true,1.0,
+                           false,SMC_DIR_BULL,14400,why);
+   if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL one-candle CISD at 0.05 ATR: ",why); }
+
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
+                            false,true,0.05,2,false,10,
+                            false,0.50,false,0.50,2.00,true,1.0,
+                            false,SMC_DIR_BULL,14400,why);
+   if(ok && StringFind(why,"series has 1 candle")>=0) passed++;
+   else { failed++; Print("[SMC-ENTRY][TEST] FAIL explicit series-length diagnostic: ",why); }
+
+   cisd.seriesCount=2;
+   cisd.confirmTime++;
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
+                            false,true,0.05,1,false,10,
+                            false,0.50,false,0.50,2.00,true,1.0,
+                            false,SMC_DIR_BULL,14400,why);
+   if(ok && StringFind(why,"confirmation-time mismatch")>=0) passed++;
+   else { failed++; Print("[SMC-ENTRY][TEST] FAIL explicit confirmation-time diagnostic: ",why); }
+   cisd.confirmTime=event.time;
+   cisd.confirmPrice=101.4;
+
    ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,true,10,
                            false,0.50,false,0.50,2.00,true,1.0,
