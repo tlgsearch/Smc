@@ -110,6 +110,7 @@ def main() -> None:
 
     trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
     guard_source = (ROOT / "SMC_OB_Guards.mqh").read_text(encoding="utf-8", errors="replace")
+    panel_source = (ROOT / "SMC_OB_Panel.mqh").read_text(encoding="utf-8", errors="replace")
     demo_requirements = (
         "InpRequireDemoAccount = true",
         "SMC_LogDemoPreflight(tester)",
@@ -120,10 +121,14 @@ def main() -> None:
         "InpEnableTrading && g_executionSafetyAllowed",
         "g_trade.SetEnabled(p.tradeEnabled && g_executionSafetyAllowed)",
         "g_guard.RunSelfTests()",
+        "g_guard.ClearHalt()",
+        "risk_reset_equity",
     )
     for required in demo_requirements:
         if required not in source:
             fail(f"Phase 5 demo-only execution preflight is incomplete: {required}")
+    if "risk_reset_equity" not in panel_source:
+        fail("Phase 5 manual equity reset control is missing from the risk panel")
     if "GlobalVariablesFlush()" not in guard_source or "GlobalVariablesFlush()" not in trade_source:
         fail("Phase 5 persisted risk and open-position state must be flushed to terminal storage")
     for required in ("LossLimitBreached", "NextConsecutiveLossCount", "ConsecutiveLockActive",
