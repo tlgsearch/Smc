@@ -55,12 +55,14 @@ def main() -> None:
         "m_deferredAttempts>=5",
         "DeferredWindowOpen(m_deferredSignalTime",
         "RunDeferredRetrySelfTest",
+        "IsDeferredOBTradable",
+        "detector.FindById(m_deferredObId)",
     )
     missing_retry = [item for item in retry_requirements if item not in trade_source]
     if missing_retry:
         fail("market-closed retry safety is incomplete: " + ", ".join(missing_retry))
-    if source.count("g_trade.RetryDeferredEntry();") != 2:
-        fail("bounded market-closed retries must be serviced by both OnTick and OnTimer")
+    if source.count("g_trade.RetryDeferredEntry(g_detector);") != 2:
+        fail("bounded market-closed retries must be serviced by both OnTick and OnTimer with Order Block state validation")
     if "e.time, PeriodSeconds(g_cisdTF)" not in source:
         fail("deferred entries must expire against the original CISD confirmation window")
     print("PASS: market-closed entry retries are bounded, signal-expiring, and serviced on tick/timer")
