@@ -131,7 +131,7 @@ input bool                       InpRideTrend          = false;                 
 input bool                       InpEntryAlert         = true;                  // Entry alert with entry / SL / TP, works with trading off (panel default)
 input bool                       InpConfidenceLog      = true;                  // Score every confirmed setup and log it (does not change any decision)
 input string                     InpConfidenceFile     = "SMC_Confidence.csv";   // Confidence log file, in the common Files folder
-input string                     InpResultFile         = "SMC_Results.csv";      // Closed-trade results with their scores, in the common Files folder
+input string                     InpResultFile         = "SMC_Results_v2.csv";   // Detailed journal; preserves legacy SMC_Results.csv
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
 input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
 input group "=== Capital Protection ==="
@@ -590,7 +590,7 @@ int OnInit(void)
       CSMCSelfTest test;
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
-      if(!g_trade.RunDeferredRetrySelfTest())
+      if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest())
          return INIT_FAILED;
      }
 
@@ -1519,27 +1519,29 @@ void TradeConfirmedSetup(const SConnEvent &e)
    //--- Score the setup for measurement. Phase 1: logged, never acted on, so the
    //--- weights can be fitted against realised R before they touch position size.
    double setupScore = 0.0;
-     {
+   SSMCConfidence setupConfidence;
+   ZeroMemory(setupConfidence);
+   {
       double entryPx = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
                                                : SymbolInfoDouble(_Symbol, SYMBOL_BID);
       double stopPx  = (e.dir == SMC_DIR_BULL) ? ob.bottom : ob.top;
       double riskPx  = MathAbs(entryPx - stopPx);
-      SSMCConfidence conf = SMC_Confidence(ob, e.trendScore, e.retestNo, e.cisdLevel, e.price,
-                                           e.sweepTime, e.time, riskPx,
-                                           PeriodSeconds(g_obTF), PeriodSeconds(g_cisdTF));
-      setupScore = conf.total;
+      setupConfidence = SMC_Confidence(ob, e.trendScore, e.retestNo, e.cisdLevel, e.price,
+                                       e.sweepTime, e.time, riskPx,
+                                       PeriodSeconds(g_obTF), PeriodSeconds(g_cisdTF));
+      setupScore = setupConfidence.total;
       if(InpConfidenceLog)
          PrintFormat("[SMC-SCORE] OB #%I64d %s %s", e.obId,
-                     e.dir == SMC_DIR_BULL ? "BUY" : "SELL", SMC_ConfidenceText(conf));
+                     e.dir == SMC_DIR_BULL ? "BUY" : "SELL", SMC_ConfidenceText(setupConfidence));
       if(InpConfidenceLog && StringLen(InpConfidenceFile) > 0)
         {
          double tpPx = (e.dir == SMC_DIR_BULL) ? entryPx + riskPx * InpTargetRR
                                                : entryPx - riskPx * InpTargetRR;
-         SMC_ConfidenceLog(InpConfidenceFile, conf, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
+         SMC_ConfidenceLog(InpConfidenceFile, setupConfidence, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
         }
-     }
+   }
    g_trade.OnSignal(e.dir, ob.top, ob.bottom, e.obId, e.cisdId, setupScore,
-                    e.time, PeriodSeconds(g_cisdTF));
+                    setupConfidence, ob.atr, e.time, PeriodSeconds(g_cisdTF));
   }
 
 //+------------------------------------------------------------------+
