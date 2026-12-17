@@ -255,7 +255,12 @@ def main() -> None:
             fail(f"strong-CISD OOS runner is missing a required holdout/control setting: {required}")
     if "run_phase2_cisd_oos" not in (ROOT / ".github" / "workflows" / "smc-windows-mt5-ci.yml").read_text(encoding="utf-8"):
         fail("strong-CISD holdout comparison is not wired into the Windows MT5 workflow")
-    print("PASS: stronger-CISD diagnostics, exact hit lookup, one-candle tests and disjoint OOS matrix are wired")
+    selftest_runner = (ROOT / "scripts" / "windows-ci" / "Run-SelfTests.ps1").read_text(encoding="utf-8", errors="replace")
+    if "WaitForExit(600000)" not in selftest_runner:
+        fail("MT5 deterministic self-test process must have a bounded ten-minute timeout")
+    if "WaitForExit(900000)" not in oos_source:
+        fail("each stronger-CISD OOS tester pass must have a bounded fifteen-minute timeout")
+    print("PASS: stronger-CISD diagnostics, exact hit lookup, one-candle tests, disjoint OOS matrix and bounded MT5 process timeouts are wired")
 
     print("NOTE: MetaEditor compilation and Strategy Tester execution require a Windows MT5 environment; this Linux CI job does not claim to perform either.")
     print("PASS: SMC repository validation completed")
