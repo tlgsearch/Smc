@@ -604,21 +604,21 @@ void SMC_LogDemoPreflight(const bool tester)
                      MathAbs(steps-MathRound(steps))<1e-7);
      }
    g_executionSafetyAllowed=metadataValid && fixedLotValid &&
-                            (!InpRequireDemoAccount || tester || accountMode==ACCOUNT_TRADE_MODE_DEMO);
+                            (tester || (InpRequireDemoAccount && accountMode==ACCOUNT_TRADE_MODE_DEMO));
 
    PrintFormat("[SMC-PREFLIGHT] mode=%s tester=%s server=%s currency=%s leverage=1:%d equity=%.2f",
                modeText,tester ? "true" : "false",AccountInfoString(ACCOUNT_SERVER),
                AccountInfoString(ACCOUNT_CURRENCY),(int)AccountInfoInteger(ACCOUNT_LEVERAGE),
                AccountInfoDouble(ACCOUNT_EQUITY));
-   PrintFormat("[SMC-PREFLIGHT] symbol=%s digits=%d point=%.*f tick_size=%.*f tick_value=%.8f volume_min=%.4f volume_max=%.4f volume_step=%.4f requested_lots=%.4f fixed_lot_valid=%s stop_level=%d freeze_level=%d trade_mode=%d filling_mode=%d spread_points=%.1f",
-               _Symbol,(int)digits,(int)digits,point,(int)digits,tickSize,tickValue,
+   PrintFormat("[SMC-PREFLIGHT] symbol=%s digits=%d point=%s tick_size=%s tick_value=%.8f volume_min=%.4f volume_max=%.4f volume_step=%.4f requested_lots=%.4f fixed_lot_valid=%s stop_level=%d freeze_level=%d trade_mode=%d filling_mode=%d spread_points=%.1f",
+               _Symbol,(int)digits,DoubleToString(point,(int)digits),DoubleToString(tickSize,(int)digits),tickValue,
                minLots,maxLots,lotStep,InpLots,fixedLotValid ? "true" : "false",
                (int)stopLevel,(int)freezeLevel,(int)tradeMode,(int)filling,spreadPoints);
 
    if(InpEnableTrading && !g_executionSafetyAllowed)
      {
-      if(InpRequireDemoAccount && !tester && accountMode!=ACCOUNT_TRADE_MODE_DEMO)
-         Print("[SMC-SAFETY] order execution BLOCKED: this preset requires an MT5 DEMO account; signals and diagnostics remain available");
+      if(!tester && (!InpRequireDemoAccount || accountMode!=ACCOUNT_TRADE_MODE_DEMO))
+         Print("[SMC-SAFETY] order execution BLOCKED: DEMO-account requirement is mandatory; signals and diagnostics remain available");
       else
          Print("[SMC-SAFETY] order execution BLOCKED: broker symbol/volume metadata is invalid or configured fixed lots do not match broker volume rules");
      }
