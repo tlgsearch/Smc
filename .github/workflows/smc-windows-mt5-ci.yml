@@ -118,7 +118,7 @@ jobs:
         run: ./scripts/windows-ci/Run-GoldBacktest.ps1
 
       - name: Run controlled Phase 2 A-D XAUUSD comparison
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_phase2_comparison }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase2_comparison) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase2-comparison]')) }}
         shell: pwsh
         env:
           SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
