@@ -100,7 +100,8 @@ $required = @(
   @{ Name = "Connection"; Pattern = "\[SMC-CONN\]\[TEST\].*PASSED.*[0-9]+ checks passed, 0 failed" },
   @{ Name = "CISD panel wiring"; Pattern = "\[SMC-CISD\]\[TEST\] Panel wiring ALL PASSED" },
   @{ Name = "Connection panel wiring"; Pattern = "\[SMC-CONN\]\[TEST\] panel wiring ALL PASSED" }
-  @{ Name = "Phase 3 trade-management calculations"; Pattern = "\[SMC-TRADE\]\[TEST\] Phase 3 management calculations PASSED" }
+  @{ Name = "Phase 3 trade-management calculations"; Pattern = "\[SMC-TRADE\]\[TEST\] Phase 3 management calculations PASSED" },
+  @{ Name = "Phase 4 confidence classification and optional gate"; Pattern = "\[SMC-SCORE\]\[TEST\] Phase 4 confidence classification and optional gate PASSED" }
 )
 foreach ($suite in $required) {
   if ($combined -notmatch $suite.Pattern) { throw "$($suite.Name) self-test did not produce its required passing summary. Check combined-selftest.log." }
@@ -109,4 +110,4 @@ if ($combined -match "\[SMC-(OB|CISD|CONN)\]\[TEST\] (FAIL|.*FAILURES|SKIP)") {
   throw "One or more SMC self-tests failed or were skipped. Inspect combined-selftest.log."
 }
 if ($p.ExitCode -ne 0) { throw "MT5 terminal exited with code $($p.ExitCode)." }
-Write-Host "PASS: Order Block, CISD, connection, and panel wiring self-tests completed with zero failures."
+Write-Host "PASS: Order Block, CISD, connection, Phase 3 management and Phase 4 confidence self-tests completed with zero failures."
