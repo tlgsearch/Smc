@@ -154,7 +154,13 @@ $profitFactor = [double]::Parse($summary.Groups[4].Value, [Globalization.Culture
 $drawdown = [double]::Parse($summary.Groups[6].Value, [Globalization.CultureInfo]::InvariantCulture)
 $drawdownPct = [double]::Parse($summary.Groups[7].Value, [Globalization.CultureInfo]::InvariantCulture)
 
-$confirmedLines = [regex]::Matches($combined, '(?m)^.*\[SMC-TRADE\]\s+confirmed:.*?\(deal\s+(\d+)\).*
+$confirmedLines = @($combined -split '\r?\n' | Where-Object { $_ -match '\[SMC-TRADE\]\s+confirmed:' })
+$confirmedDealIds = @($confirmedLines | ForEach-Object {
+  if ($_ -match '\(deal\s+(\d+)\)') { $Matches[1] }
+} | Sort-Object -Unique)
+$confirmedEntries = $confirmedDealIds.Count
+$confirmedWithSLTP = @($confirmedLines | Where-Object { $_ -match '\bsl\s+-?\d+(?:\.\d+)?\s+tp\s+-?\d+(?:\.\d+)?' }).Count
+$fixedLotChecks = @($combined -split '\r?\n' | Where-Object { $_ -match '\[SMC-TRADE\]\s+fixed volume 0\.0100 lots; estimated account-currency loss at SL' }).Count
 if ($p.ExitCode -ne 0) { throw "MT5 Strategy Tester terminal exited with code $($p.ExitCode)." }
 if ($combined -notmatch '(?i)Test passed in') { throw "MT5 did not log a completed Strategy Tester pass for $symbol. Inspect the combined tester log." }
 if ($combined -notmatch '\[SMC-GUARD\]\s+capital protection ON') { throw "Gold test did not confirm capital-protection initialisation." }
