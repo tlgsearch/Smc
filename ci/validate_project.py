@@ -220,6 +220,43 @@ def main() -> None:
             fail(f"{filename} must leave entry-distance, volatility and second-timeframe filters OFF")
     print("PASS: Phase 2 A-D presets isolate one filter at a time; E is not preselected")
 
+    # Stronger-CISD calibration must distinguish missing event metadata from a
+    # genuine one-candle series rejection and must be evaluated on a disjoint holdout.
+    for required in (
+        "confirmed CISD hit not found",
+        "CISD identity mismatch",
+        "CISD direction mismatch",
+        "CISD confirmation-time mismatch",
+        "CISD series has %d candle(s)",
+        "CISD close extension %.3f ATR",
+    ):
+        if required not in entry_filter_source:
+            fail(f"strong-CISD diagnostics are missing: {required}")
+    if "g_conn.HitsOfSeq(e.seqId,matchingHits)" not in source:
+        fail("strong-CISD filter must retrieve its immutable matching hit snapshot by sequence")
+    if "one-candle CISD at 0.05 ATR" not in entry_filter_source:
+        fail("strong-CISD self-tests must cover a one-candle CISD at a lower threshold")
+    oos_runner = ROOT / "scripts" / "windows-ci" / "Run-Phase2-CISD-OOS.ps1"
+    if not oos_runner.is_file():
+        fail("strong-CISD OOS comparison runner is missing")
+    oos_source = oos_runner.read_text(encoding="utf-8", errors="replace")
+    for required in (
+        '$fromDate = "2025.05.27"',
+        '$toDate = "2026.12.14"',
+        'Extension=0.025; Series=1',
+        'Extension=0.050; Series=1',
+        'Extension=0.075; Series=1',
+        'Extension=0.10; Series=2',
+        'Model=4',
+        'SMC_Results_v2_CISD_OOS_',
+        'SMC_Confidence_CISD_OOS_',
+    ):
+        if required not in oos_source:
+            fail(f"strong-CISD OOS runner is missing a required holdout/control setting: {required}")
+    if "run_phase2_cisd_oos" not in (ROOT / ".github" / "workflows" / "smc-windows-mt5-ci.yml").read_text(encoding="utf-8"):
+        fail("strong-CISD holdout comparison is not wired into the Windows MT5 workflow")
+    print("PASS: stronger-CISD diagnostics, exact hit lookup, one-candle tests and disjoint OOS matrix are wired")
+
     print("NOTE: MetaEditor compilation and Strategy Tester execution require a Windows MT5 environment; this Linux CI job does not claim to perform either.")
     print("PASS: SMC repository validation completed")
 
