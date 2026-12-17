@@ -95,7 +95,7 @@ private:
       return fallback;
      }
 
-   void Persist(void) const
+   void Persist(const bool flush=true) const
      {
       Store("dayStart",(double)m_dayStart);
       Store("weekStart",(double)m_weekStart);
@@ -109,7 +109,8 @@ private:
       Store("dayHalted",m_dayHalted ? 1.0 : 0.0);
       Store("weekHalted",m_weekHalted ? 1.0 : 0.0);
       Store("halted",m_halted ? 1.0 : 0.0);
-      GlobalVariablesFlush();
+      if(flush)
+         GlobalVariablesFlush();
      }
 
    static datetime DayOf(const datetime t)
@@ -340,7 +341,7 @@ public:
       if(m_halted)
          m_flatten=true;
       if(changed)
-         Persist();
+         Persist(m_dayHalted || m_weekHalted || m_halted || oldDay!=m_dayStart || oldWeek!=m_weekStart);
       return m_flatten;
      }
 
