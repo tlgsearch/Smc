@@ -103,5 +103,5 @@ InpEntryATRMinRatio=0.50
 InpEntryATRMaxRatio=2.00
 InpEntryATRAvgBars=50
 InpEntrySecondTF=false
-InpEntrySecondTFPeriod=PERIOD_H4
+InpEntrySecondTFPeriod=16388
 InpEntrySecondTFEMAPeriod=50
