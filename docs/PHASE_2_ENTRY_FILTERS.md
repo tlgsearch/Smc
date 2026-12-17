@@ -21,7 +21,7 @@ The comparison presets are in `presets/Phase2/`. They retain the same Gold H1 OB
 1. **Liquidity sweep:** require the confirmed CISD event to carry a real sweep timestamp.
 2. **Stronger CISD:** require the associated CISD sequence record, matching direction and confirmation time, at least the configured number of series candles, and a close extension beyond the CISD level of at least the configured OB-ATR multiple.
 3. **Fresh Order Block:** only the first retest; the OB must still be live, not mitigated/invalidated/expired, and no older than the configured number of OB-timeframe bars.
-4. **Entry distance:** cap the confirmation close's distance beyond the OB's proximal edge, measured in OB ATR. A confirmation close through the far side is rejected.
+4. **Entry distance:** cap the executable ask (BUY) or bid (SELL) distance beyond the OB's proximal edge, measured in OB ATR. A quote through the far side is rejected. The quote is sampled once and reused for confidence scoring and the filter decision.
 5. **ATR volatility:** compare the latest completed CISD-timeframe ATR with the mean of the preceding completed-bar ATR values. Entries outside the configured ratio range are rejected. Missing data fails closed while the filter is ON.
 6. **Second timeframe:** compare the latest completed second-timeframe close with its EMA. The direction must agree with the CISD; the selected timeframe must be higher than the CISD timeframe. Missing/neutral data fails closed while the filter is ON.
 
