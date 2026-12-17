@@ -370,6 +370,11 @@ private:
       return (now<signalTime+windowSeconds);
      }
 
+   bool IsDeferredOBTradable(const SOrderBlock &ob) const
+     {
+      return (ob.state==SMC_OB_ACTIVE || ob.state==SMC_OB_RETESTED);
+     }
+
    void ClearDeferredEntry(void)
      {
       m_deferredEntry=false;
@@ -886,7 +891,7 @@ public:
 
    //--- Retry at most five times, 30 seconds apart, and never after the
    //--- originating CISD timeframe has elapsed. No other retcode is retried.
-   void RetryDeferredEntry(void)
+   void RetryDeferredEntry(const CSMCDetector &detector)
      {
       if(!m_deferredEntry || !m_ready)
          return;
@@ -903,6 +908,14 @@ public:
         }
       if(now<m_deferredNextAttempt)
          return;
+
+      int obIndex=detector.FindById(m_deferredObId);
+      SOrderBlock deferredOB;
+      if(obIndex<0 || !detector.GetOB(obIndex,deferredOB) || !IsDeferredOBTradable(deferredOB))
+        {
+         DiscardDeferredEntry("the source Order Block was removed, mitigated, invalidated, expired, or superseded");
+         return;
+        }
 
       bool placed=AttemptSignal(m_deferredDir,m_deferredTop,m_deferredBottom,
                                 m_deferredObId,m_deferredCisdId,m_deferredScore);
@@ -942,6 +955,16 @@ public:
               DeferredWindowOpen((datetime)1000,(datetime)1299,300) &&
               !DeferredWindowOpen((datetime)1000,(datetime)1300,300) &&
               !DeferredWindowOpen((datetime)1000,(datetime)999,300);
+      SOrderBlock ob;
+      ZeroMemory(ob);
+      ob.state=SMC_OB_ACTIVE;
+      ok=ok && IsDeferredOBTradable(ob);
+      ob.state=SMC_OB_RETESTED;
+      ok=ok && IsDeferredOBTradable(ob);
+      ob.state=SMC_OB_MITIGATED;
+      ok=ok && !IsDeferredOBTradable(ob);
+      ob.state=SMC_OB_INVALIDATED;
+      ok=ok && !IsDeferredOBTradable(ob);
       Print("[SMC-TRADE][TEST] market-closed retry policy ",ok ? "PASSED" : "FAILED");
       return ok;
      }
