@@ -57,6 +57,18 @@ private:
    double            m_pendingScore;
    int               m_pendingDir;
    double            m_pendingStop;
+   bool              m_orderAttempted;
+   bool              m_deferredEntry;
+   int               m_deferredAttempts;
+   int               m_deferredDir;
+   double            m_deferredTop;
+   double            m_deferredBottom;
+   double            m_deferredScore;
+   long              m_deferredObId;
+   long              m_deferredCisdId;
+   datetime          m_deferredSignalTime;
+   datetime          m_deferredExpires;
+   datetime          m_deferredNextAttempt;
 
    //--- Find the open position owned by this EA on this chart symbol.
    bool FindPosition(ulong &ticket,int &dir,datetime &opened) const
@@ -336,6 +348,54 @@ private:
       return !PositionIdentifierIsOpen(identifier);
      }
 
+   datetime TradeServerClock(void) const
+     {
+      datetime now=TimeTradeServer();
+      if(now<=0)
+         now=TimeCurrent();
+      return now;
+     }
+
+   bool IsMarketClosedRetcode(const uint rc) const
+     {
+      // Market closure is the only order-entry rejection eligible for deferral.
+      return (rc==TRADE_RETCODE_MARKET_CLOSED);
+     }
+
+   bool DeferredWindowOpen(const datetime signalTime,const datetime now,
+                           const int windowSeconds) const
+     {
+      if(signalTime<=0 || now<=0 || windowSeconds<=0 || now<signalTime)
+         return false;
+      return (now<signalTime+windowSeconds);
+     }
+
+   void ClearDeferredEntry(void)
+     {
+      m_deferredEntry=false;
+      m_deferredAttempts=0;
+      m_deferredDir=SMC_DIR_BULL;
+      m_deferredTop=0.0;
+      m_deferredBottom=0.0;
+      m_deferredScore=0.0;
+      m_deferredObId=0;
+      m_deferredCisdId=0;
+      m_deferredSignalTime=0;
+      m_deferredExpires=0;
+      m_deferredNextAttempt=0;
+     }
+
+   void DiscardDeferredEntry(const string reason,const bool countAsSkipped=true)
+     {
+      if(!m_deferredEntry)
+         return;
+      if(countAsSkipped)
+         m_skipped++;
+      m_last=StringFormat("deferred OB #%I64d entry discarded: %s",m_deferredObId,reason);
+      Print("[SMC-TRADE] ",m_last);
+      ClearDeferredEntry();
+     }
+
    void TrackConfirmedPosition(const ulong deal,const int dir,const double stop,
                                const double fallbackRisk,const long obId,const double score)
      {
@@ -383,7 +443,11 @@ public:
                         m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
                         m_openTime(0),m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
                         m_pendingOrder(0),m_pendingObId(0),m_pendingScore(0.0),
-                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0) {}
+                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0),
+                        m_orderAttempted(false),m_deferredEntry(false),m_deferredAttempts(0),
+                        m_deferredDir(SMC_DIR_BULL),m_deferredTop(0.0),m_deferredBottom(0.0),
+                        m_deferredScore(0.0),m_deferredObId(0),m_deferredCisdId(0),
+                        m_deferredSignalTime(0),m_deferredExpires(0),m_deferredNextAttempt(0) {}
 
    void Init(const bool enabled,const double lots,const long magic,const int slippage,
              const double rr,const bool beEnabled,const int bePoints,const bool ride,
@@ -418,13 +482,29 @@ public:
       m_pendingScore=0.0;
       m_pendingStop=0.0;
       m_pendingDir=SMC_DIR_BULL;
+      m_orderAttempted=false;
+      ClearDeferredEntry();
       m_openPosId=0;
       SyncPositionTracking();
      }
 
-   void SetEnabled(const bool on) { if(on!=m_enabled) { m_enabled=on; Print("[SMC-TRADE] execution ",on ? "ON" : "OFF"); } }
+   void SetEnabled(const bool on)
+     {
+      if(on!=m_enabled)
+        {
+         m_enabled=on;
+         Print("[SMC-TRADE] execution ",on ? "ON" : "OFF");
+        }
+      if(!on && m_deferredEntry)
+         DiscardDeferredEntry("execution was switched off");
+     }
    void SetLots(const double lots) { if(lots>0.0) m_lots=lots; }
-   void SetOBTimeframe(const ENUM_TIMEFRAMES tf) { m_obTF=tf; }
+   void SetOBTimeframe(const ENUM_TIMEFRAMES tf)
+     {
+      if(tf!=m_obTF && m_deferredEntry)
+         DiscardDeferredEntry("the OB timeframe changed");
+      m_obTF=tf;
+     }
    void SetTargetRR(const double rr) { if(rr>0.0) m_rr=rr; }
    void SetBreakEven(const bool on,const int points)
      {
@@ -484,13 +564,14 @@ public:
    string LastAction(void) const { return m_last; }
    string StatusText(void) const
      {
-      return StringFormat("trading %s | %s | %s | BE %s (%d pts) | opposite exit %s | alerts %s | sent %d | closed %d | skipped %d%s",
+      return StringFormat("trading %s | %s | %s | BE %s (%d pts) | opposite exit %s | alerts %s | sent %d | closed %d | skipped %d%s%s",
                           m_enabled ? "ON" : "OFF",
                           m_riskPct ? StringFormat("risk %.2f%%",m_riskPercent) : StringFormat("fixed %.2f lots",m_lots),
                           m_ride ? "ride" : StringFormat("1:%.2f",m_rr),
                           m_beEnabled ? "ON" : "OFF",m_bePoints,m_oppExit ? "ON" : "OFF",
                           m_alerts ? "ON" : "OFF",m_sent,m_closed,m_skipped,
-                          m_last=="" ? "" : " | "+m_last);
+                          m_last=="" ? "" : " | "+m_last,
+                          m_deferredEntry ? StringFormat(" | deferred OB#%I64d (%d retries)",m_deferredObId,m_deferredAttempts) : "");
      }
 
    void EntryAlert(const int dir,const double entry,const double sl,const double tp,
@@ -550,9 +631,10 @@ public:
      }
 
    //--- A signal is sized and margin-checked before an order request is sent.
-   bool OnSignal(const int dir,const double obTop,const double obBottom,
-                 const long obId,const long cisdId,const double score=0.0)
+   bool AttemptSignal(const int dir,const double obTop,const double obBottom,
+                      const long obId,const long cisdId,const double score=0.0)
      {
+      m_orderAttempted=false;
       if(!m_ready || (!m_enabled && !m_alerts))
          return false;
       if(obTop<=obBottom || (dir!=SMC_DIR_BULL && dir!=SMC_DIR_BEAR))
@@ -690,6 +772,7 @@ public:
         }
 
       string comment=StringFormat("SMC OB#%I64d CISD#%I64d",obId,cisdId);
+      m_orderAttempted=true;
       ResetLastError();
       bool apiOk=(dir==SMC_DIR_BULL) ? m_trade.Buy(lots,_Symbol,0.0,sl,tp,comment)
                                       : m_trade.Sell(lots,_Symbol,0.0,sl,tp,comment);
@@ -735,6 +818,14 @@ public:
          return false;
         }
 
+      if(IsMarketClosedRetcode(rc))
+        {
+         m_last=StringFormat("market closed: %s request deferred for a short, signal-bound retry window",
+                             dir==SMC_DIR_BULL ? "BUY" : "SELL");
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+
       m_skipped++;
       m_last=StringFormat("order not confirmed: API=%s retcode %u (%s), deal %I64u, order %I64u, volume %.4f",
                           apiOk ? "true" : "false",rc,m_trade.ResultRetcodeDescription(),
@@ -743,6 +834,116 @@ public:
       if(m_alerts)
          EntryAlert(dir,entry,sl,tp,obId,false);
       return false;
+     }
+
+   //--- A market-closed response may be retried only while the original CISD
+   //--- confirmation is still fresh. Every other rejection remains fail-closed.
+   bool OnSignal(const int dir,const double obTop,const double obBottom,
+                 const long obId,const long cisdId,const double score=0.0,
+                 const datetime signalTime=0,const int retryWindowSeconds=0)
+     {
+      if(m_deferredEntry)
+        {
+         m_last=StringFormat("skip OB #%I64d: a newer entry is blocked while OB #%I64d awaits its bounded retry",
+                             obId,m_deferredObId);
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+
+      bool placed=AttemptSignal(dir,obTop,obBottom,obId,cisdId,score);
+      if(placed || !m_orderAttempted || !IsMarketClosedRetcode(m_trade.ResultRetcode()))
+         return placed;
+
+      datetime now=TradeServerClock();
+      datetime origin=(signalTime>0 ? signalTime : now);
+      int window=retryWindowSeconds;
+      if(window<=0)
+         window=300; // conservative fallback when the caller has no CISD period
+      if(!DeferredWindowOpen(origin,now,window))
+        {
+         m_skipped++;
+         m_last=StringFormat("market closed: OB #%I64d signal already expired; no retry queued",obId);
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+
+      m_deferredEntry=true;
+      m_deferredDir=dir;
+      m_deferredTop=obTop;
+      m_deferredBottom=obBottom;
+      m_deferredScore=score;
+      m_deferredObId=obId;
+      m_deferredCisdId=cisdId;
+      m_deferredSignalTime=origin;
+      m_deferredExpires=origin+window;
+      m_deferredAttempts=0;
+      m_deferredNextAttempt=now+30;
+      m_last=StringFormat("OB #%I64d deferred after market closed; next retry in 30 seconds, expires %s",
+                          obId,TimeToString(m_deferredExpires,TIME_DATE|TIME_SECONDS));
+      Print("[SMC-TRADE] ",m_last);
+      return false;
+     }
+
+   //--- Retry at most five times, 30 seconds apart, and never after the
+   //--- originating CISD timeframe has elapsed. No other retcode is retried.
+   void RetryDeferredEntry(void)
+     {
+      if(!m_deferredEntry || !m_ready)
+         return;
+      datetime now=TradeServerClock();
+      if(!m_enabled)
+        {
+         DiscardDeferredEntry("execution is disabled");
+         return;
+        }
+      if(!DeferredWindowOpen(m_deferredSignalTime,now,(int)(m_deferredExpires-m_deferredSignalTime)))
+        {
+         DiscardDeferredEntry("the CISD retry window expired before market access was restored");
+         return;
+        }
+      if(now<m_deferredNextAttempt)
+         return;
+
+      bool placed=AttemptSignal(m_deferredDir,m_deferredTop,m_deferredBottom,
+                                m_deferredObId,m_deferredCisdId,m_deferredScore);
+      if(placed || m_pendingOrder>0)
+        {
+         ClearDeferredEntry();
+         return;
+        }
+
+      uint rc=m_trade.ResultRetcode();
+      if(m_orderAttempted && IsMarketClosedRetcode(rc))
+        {
+         m_deferredAttempts++;
+         if(m_deferredAttempts>=5)
+           {
+            DiscardDeferredEntry("market remained closed after five bounded retries");
+            return;
+           }
+         m_deferredNextAttempt=now+30;
+         m_last=StringFormat("OB #%I64d still market-closed; retry %d/5 scheduled in 30 seconds",
+                             m_deferredObId,m_deferredAttempts);
+         Print("[SMC-TRADE] ",m_last);
+         return;
+        }
+
+      string reason=m_last;
+      if(StringLen(reason)==0)
+         reason="entry preflight or broker execution rejected the setup";
+      DiscardDeferredEntry(reason,false);
+     }
+
+   bool RunDeferredRetrySelfTest(void) const
+     {
+      bool ok=IsMarketClosedRetcode(TRADE_RETCODE_MARKET_CLOSED) &&
+              !IsMarketClosedRetcode(TRADE_RETCODE_DONE) &&
+              !IsMarketClosedRetcode(TRADE_RETCODE_REQUOTE) &&
+              DeferredWindowOpen((datetime)1000,(datetime)1299,300) &&
+              !DeferredWindowOpen((datetime)1000,(datetime)1300,300) &&
+              !DeferredWindowOpen((datetime)1000,(datetime)999,300);
+      Print("[SMC-TRADE][TEST] market-closed retry policy ",ok ? "PASSED" : "FAILED");
+      return ok;
      }
 
    //--- Reconcile a previously PLACED order only after its terminal history
