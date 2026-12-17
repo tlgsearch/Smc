@@ -20,23 +20,28 @@ The hosted machine is discarded after the job.
 - The optional Gold historical trading test is enabled by setting
   run_gold_backtest=true under Actions → SMC Windows MT5 CI → Run workflow.
   A commit whose message contains [gold-backtest] also runs it.
-- The Gold test uses the exact XAUUSD symbol confirmed for this broker,
-  H1 tester period, the checked-in Gold Swing 4 preset, real-tick modelling,
-  dates 2023.10.01–2026.12.15, a $10,000 USD simulated deposit, 1:100 leverage,
-  fixed 0.01 lots, 1:1 target, and the preset's capital guards (daily 2%,
-  weekly 4%, five consecutive losses, 12% equity stop, and spread guard 3%
-  of initial risk).
+- The Gold test first runs the full preset period (2023.10.01–2026.12.15),
+  then reads the broker's actual synchronized XAUUSD tick-history dates from
+  the MT5 tester journal and runs a second test limited to that exact window.
+  Both runs use H1 tester period, the checked-in Gold Swing 4 preset, real-tick
+  modelling, a $10,000 USD simulated deposit, 1:100 leverage, fixed 0.01 lots,
+  1:1 target, and the preset's capital guards (daily 2%, weekly 4%, five
+  consecutive losses, 12% equity stop, and spread guard 3% of initial risk).
+  The full-period pass may use generated ticks before the broker's real-tick
+  history begins. Only the second, date-bounded pass is labelled strict
+  real-tick-only.
 - For the Gold test, InpEnableTrading=true applies only inside MT5 Strategy
   Tester. MT5 simulates fills against historical prices. It does not send
   orders to the broker's live or demo account. Demo credentials are held in
   GitHub Actions secrets and written only to the temporary runner's
   config/common.ini for broker-server access to history; that file is never
   uploaded.
-- The Gold test fails rather than claiming success when the tester summary,
+- Each pass fails rather than claiming success when the tester summary,
   nonzero confirmed entries, fixed-volume sizing evidence, or SL/TP evidence
   is missing. A completed test with zero trades is reported as inconclusive.
-- Build output, tester report and logs are uploaded as
-  smc-mt5-build-<run number> for 14 days.
+- The uploaded artifact contains the compiled EA, tester journal logs and
+  tester configuration files as smc-mt5-build-<run number> for 14 days. An
+  HTML tester report is not currently guaranteed to be generated.
 
 Required GitHub Actions secrets for the MT5 tester environment:
 
