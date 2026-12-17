@@ -295,6 +295,7 @@ bool SMC_RunEntryFilterSelfTests(void)
    event.type=CONN_EVT_CONFIRMED;
    event.seqId=7;
    event.obId=10;
+   event.cisdId=4;
    event.dir=SMC_DIR_BULL;
    event.retestNo=1;
    event.time=(datetime)1120;
