@@ -100,6 +100,7 @@ $required = @(
   @{ Name = "Connection"; Pattern = "\[SMC-CONN\]\[TEST\].*PASSED.*[0-9]+ checks passed, 0 failed" },
   @{ Name = "CISD panel wiring"; Pattern = "\[SMC-CISD\]\[TEST\] Panel wiring ALL PASSED" },
   @{ Name = "Connection panel wiring"; Pattern = "\[SMC-CONN\]\[TEST\] panel wiring ALL PASSED" }
+  @{ Name = "Phase 3 trade-management calculations"; Pattern = "\[SMC-TRADE\]\[TEST\] Phase 3 management calculations PASSED" }
 )
 foreach ($suite in $required) {
   if ($combined -notmatch $suite.Pattern) { throw "$($suite.Name) self-test did not produce its required passing summary. Check combined-selftest.log." }
