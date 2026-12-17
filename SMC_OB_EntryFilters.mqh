@@ -83,13 +83,13 @@ int SMC_EntrySecondTFDirection(const string symbol,const ENUM_TIMEFRAMES timefra
   }
 
 //+------------------------------------------------------------------+
-//| Evaluate optional filters independently. The event close is used |
-//| for distance checks so historical replay and live decisions use  |
-//| the same confirmed price rather than an intrabar quote.          |
+//| Evaluate optional filters independently. Entry distance uses   |
+//| the executable ask/bid sampled at the signal decision point.    |
 //+------------------------------------------------------------------+
 bool SMC_EntryFiltersPass(const SOrderBlock &ob,const SConnEvent &event,
                           const SCISD &cisd,const int obPeriodSeconds,
                           const int cisdPeriodSeconds,
+                          const double entryReferencePrice,
                           const bool requireSweep,
                           const bool requireStrongCISD,
                           const double minConfirmBeyondATR,
@@ -162,29 +162,29 @@ bool SMC_EntryFiltersPass(const SOrderBlock &ob,const SConnEvent &event,
 
    if(useEntryDistance)
      {
-      if(ob.atr<=0.0 || event.price<=0.0)
+      if(ob.atr<=0.0 || entryReferencePrice<=0.0)
         {
-         reason="Order Block ATR or confirmation price is unavailable for entry-distance check";
+         reason="Order Block ATR or executable quote is unavailable for entry-distance check";
          return false;
         }
       double distance=0.0;
       if(event.dir==SMC_DIR_BULL)
         {
-         if(event.price<ob.bottom)
+         if(entryReferencePrice<ob.bottom)
            {
-            reason="bullish confirmation closed below the Order Block";
+            reason="bullish executable quote is below the Order Block";
             return false;
            }
-         distance=MathMax(0.0,event.price-ob.top);
+         distance=MathMax(0.0,entryReferencePrice-ob.top);
         }
       else if(event.dir==SMC_DIR_BEAR)
         {
-         if(event.price>ob.top)
+         if(entryReferencePrice>ob.top)
            {
-            reason="bearish confirmation closed above the Order Block";
+            reason="bearish executable quote is above the Order Block";
             return false;
            }
-         distance=MathMax(0.0,ob.bottom-event.price);
+         distance=MathMax(0.0,ob.bottom-entryReferencePrice);
         }
       else
         {
@@ -194,7 +194,7 @@ bool SMC_EntryFiltersPass(const SOrderBlock &ob,const SConnEvent &event,
       double distanceATR=distance/ob.atr;
       if(distanceATR>maxEntryDistanceATR)
         {
-         reason=StringFormat("confirmation close is %.3f ATR from the Order Block; maximum is %.3f ATR",
+         reason=StringFormat("executable quote is %.3f ATR from the Order Block; maximum is %.3f ATR",
                              distanceATR,maxEntryDistanceATR);
          return false;
         }
@@ -269,82 +269,83 @@ bool SMC_RunEntryFilterSelfTests(void)
 
    string why;
    bool ok;
+   double entryReferencePrice=101.2;
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,false,10,
                            false,0.50,false,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL baseline/no filters: ",why); }
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            true,false,0.10,2,false,10,
                            false,0.50,false,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL sweep-present case: ",why); }
    event.sweepTime=0;
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             true,false,0.10,2,false,10,
                             false,0.50,false,0.50,2.00,true,1.0,
                             false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL missing-sweep rejection"); }
    event.sweepTime=(datetime)1050;
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,true,0.10,2,false,10,
                            false,0.50,false,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL strong-CISD valid case: ",why); }
    cisd.confirmPrice=101.1;
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             false,true,0.10,2,false,10,
                             false,0.50,false,0.50,2.00,true,1.0,
                             false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL weak-CISD rejection"); }
    cisd.confirmPrice=101.4;
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,true,10,
                            false,0.50,false,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL fresh-OB valid case: ",why); }
    event.retestNo=2;
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             false,false,0.10,2,true,10,
                             false,0.50,false,0.50,2.00,true,1.0,
                             false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL later-retest rejection"); }
    event.retestNo=1;
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,false,10,
                            true,0.50,false,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL entry-distance valid case: ",why); }
-   event.price=103.0;
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   entryReferencePrice=103.0;
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             false,false,0.10,2,false,10,
                             true,0.50,false,0.50,2.00,true,1.0,
                             false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL excessive-distance rejection"); }
-   event.price=101.2;
+   entryReferencePrice=101.2;
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,false,10,
                            false,0.50,true,0.50,2.00,true,1.0,
                            false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL ATR-range valid case: ",why); }
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             false,false,0.10,2,false,10,
                             false,0.50,true,0.50,2.00,true,2.50,
                             false,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL ATR-spike rejection"); }
 
-   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,false,0.10,2,false,10,
                            false,0.50,false,0.50,2.00,true,1.0,
                            true,SMC_DIR_BULL,14400,why);
    if(ok) passed++; else { failed++; Print("[SMC-ENTRY][TEST] FAIL second-TF aligned case: ",why); }
-   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,
+   ok=!SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                             false,false,0.10,2,false,10,
                             false,0.50,false,0.50,2.00,true,1.0,
                             true,SMC_DIR_BEAR,14400,why);
