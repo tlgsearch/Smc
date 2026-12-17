@@ -94,5 +94,5 @@ InpGuardVolAvgBars=200
 InpConfigProfile=phase5-rr-125
 InpConfigCommon=false
 InpApplyTheme=false
-InpShowControlPanel=false
+InpShowControlPanel=true
 InpAlerts=false
