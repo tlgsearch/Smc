@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare_forward import fmt, metrics, read_log, read_trades
+from compare_forward import fmt, metrics, parse_time, read_log, read_trades
 
 
 def period_summaries(rows: list[dict[str, Any]], weekly: bool = False) -> dict[str, dict[str, float]]:
