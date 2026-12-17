@@ -122,6 +122,8 @@ foreach ($variant in $variants) {
     InpShowControlPanel = "false"
     InpApplyTheme = "false"
     InpEntryAlert = "false"
+    InpConfidenceFile = ("SMC_Confidence_Phase2_" + $variant.Label + ".csv")
+    InpResultFile = ("SMC_Results_v2_Phase2_" + $variant.Label + ".csv")
   }
   foreach ($key in $safetyOverrides.Keys) { $values[$key] = $safetyOverrides[$key] }
   foreach ($key in $safetyOverrides.Keys) {
@@ -205,6 +207,13 @@ $rows += "Test E is intentionally not selected by automation. Review B-D against
 $rows += ""
 $rows += "All four passes are historical Strategy Tester simulations. Results do not establish future profitability or constitute demo/live forward testing."
 $rows | Set-Content -Path $markdown -Encoding UTF8
+
+# Collect the per-variant Phase 1 journals written with FILE_COMMON.
+$commonFiles = Join-Path $env:APPDATA "MetaQuotes/Terminal/Common/Files"
+if (Test-Path $commonFiles) {
+  Get-ChildItem -Path $commonFiles -File -Filter "*Phase2_*.csv" -ErrorAction SilentlyContinue |
+    Copy-Item -Destination $reports -Force
+}
 
 Write-Host "A-D comparison complete. CSV: $csv"
 Write-Host "Markdown report: $markdown"
