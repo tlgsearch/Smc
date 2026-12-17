@@ -52,8 +52,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      - name: Verify publication credential
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        env:
+          SMC_RELEASE_TOKEN: ${{ secrets.SMC_RELEASE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SMC_RELEASE_TOKEN)) {
+            throw "Missing SMC_RELEASE_TOKEN. Add a fine-grained PAT with Contents read/write and Pull requests read/write access to this repository."
+          }
+          Write-Host "Publication credential is configured."
+
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install MetaTrader 5 and configure toolchain
         shell: pwsh
@@ -172,7 +183,7 @@ jobs:
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.SMC_RELEASE_TOKEN }}
           branch: automation/update-compiled-ex5
           delete-branch: true
           add-paths: SMC_OrderBlock_EA.ex5
@@ -190,7 +201,7 @@ jobs:
             Please verify the associated Windows MT5 CI run before merging.
       - name: Upload compiled EA and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: smc-mt5-build-${{ github.run_number }}
           path: |
