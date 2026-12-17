@@ -194,7 +194,12 @@ foreach ($variant in $variants) {
   Write-Host "All trades are simulated in MT5 Strategy Tester; no live or demo-chart orders are sent."
   $prior = Get-PriorLogLineCounts
   $started = Get-Date
-  $process = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -Wait -PassThru
+  $process = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -PassThru
+  if (-not $process.WaitForExit(900000)) {
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    throw "OOS $($variant.Label) MT5 Strategy Tester pass did not finish within 15 minutes."
+  }
+  $process.Refresh()
   $journal = Get-TesterJournalText -Started $started -PriorLineCounts $prior
   $journalPath = Join-Path $reports ("cisd-oos-" + $variant.Label.ToLowerInvariant() + ".log")
   $journal | Set-Content -Path $journalPath
