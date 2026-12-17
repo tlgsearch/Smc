@@ -162,7 +162,7 @@ def main() -> None:
     for required in (
         "RunResultJournalSelfTest", "UpdateOpenExcursions", "DealReasonText",
         "DEAL_FEE", "m_openRiskPrice", "equity_stop", "opposite_ob_target",
-        "opposite_ob_retest", "SMC_Results_v2.csv",
+        "opposite_ob_retest", "SMC_Results_v3.csv",
     ):
         haystack = trade_source + source
         if required not in haystack:
