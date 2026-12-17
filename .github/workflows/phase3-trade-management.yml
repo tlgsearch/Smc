@@ -25,6 +25,8 @@ permissions:
 
 jobs:
   phase3:
+    # The demo credentials are stored as environment-scoped secrets in this repo.
+    environment: SMC_MT5_DEMO_LOGIN
     runs-on: windows-2025
     timeout-minutes: 100
     env:
