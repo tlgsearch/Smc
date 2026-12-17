@@ -152,7 +152,17 @@ input ENUM_TIMEFRAMES             InpEntrySecondTFPeriod        = PERIOD_H4; // 
 input int                        InpEntrySecondTFEMAPeriod      = 50;        // EMA period on the second timeframe
 input string                     InpResultFile         = "SMC_Results_v2.csv";   // Detailed journal; preserves legacy SMC_Results.csv
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
-input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
+input int                        InpBreakEvenPoints    = 4000;                   // Legacy fixed-points trigger when ATR mode is OFF
+input group "=== Phase 3 Trade Management ==="
+input bool                       InpBreakEvenUseATR    = false;                  // Use the position's entry ATR for break-even activation
+input double                     InpBreakEvenATRMult   = 1.0;                    // Favorable movement required (x entry ATR)
+input int                        InpBreakEvenBufferPoints = 0;                   // Stop buffer beyond entry to cover estimated costs (points)
+input bool                       InpPartialProfitTaking = false;                 // Close a portion once the partial target is reached
+input double                     InpPartialProfitAtR   = 0.75;                   // Partial close trigger in initial-risk R
+input double                     InpPartialProfitClosePercent = 50.0;             // Percentage of current position volume to close
+input bool                       InpStructureTrailing  = false;                  // Trail behind latest confirmed, unbroken market-structure swing
+input int                        InpStructureTrailBufferPoints = 20;              // Buffer beyond swing high/low (points)
+input bool                       InpExitOnSetupInvalidation = false;              // Close only when the original entry OB is confirmed invalidated
 input group "=== Capital Protection ==="
 input bool                       InpCapitalGuards      = true;                  // Master protection switch (ON by default)
 input double                     InpGuardDailyLoss     = 2.0;                   // Stop new trades after equity falls this % below the saved active-day baseline (0 = off)
@@ -536,6 +546,16 @@ bool ValidateInputs(void)
        err += "Phase 2 ATR ratio bounds must satisfy 0 < minimum < maximum <= 10. ";
     if(InpEntryATRAvgBars<20 || InpEntryATRAvgBars>500) err += "Phase 2 ATR average bars must be 20..500. ";
     if(InpEntrySecondTFEMAPeriod<2 || InpEntrySecondTFEMAPeriod>500) err += "Phase 2 second-TF EMA period must be 2..500. ";
+   if(InpBreakEven && InpBreakEvenUseATR && (InpBreakEvenATRMult<=0.0 || InpBreakEvenATRMult>10.0))
+      err += "Phase 3 ATR break-even multiplier must be > 0 and <= 10. ";
+   if(InpBreakEven && InpBreakEvenBufferPoints<0)
+      err += "Phase 3 break-even buffer points must be >= 0. ";
+   if(InpPartialProfitTaking && (InpPartialProfitAtR<=0.0 || InpPartialProfitAtR>10.0))
+      err += "Phase 3 partial-profit trigger must be > 0R and <= 10R. ";
+   if(InpPartialProfitTaking && (InpPartialProfitClosePercent<=0.0 || InpPartialProfitClosePercent>=100.0))
+      err += "Phase 3 partial-profit close percentage must be > 0 and < 100. ";
+   if(InpStructureTrailing && InpStructureTrailBufferPoints<0)
+      err += "Phase 3 structure-trailing buffer points must be >= 0. ";
    if(err != "")
      {
       Print("[SMC-OB] Invalid inputs: ", err);
@@ -617,6 +637,11 @@ int OnInit(void)
       g_guard.ResetState();
    g_trade.AttachGuard(GetPointer(g_guard));
    ApplyTradeSettings();               // a restored panel state overrides the inputs
+   g_trade.ConfigureManagement(InpBreakEvenUseATR,InpBreakEvenATRMult,
+                               InpBreakEvenBufferPoints,InpPartialProfitTaking,
+                               InpPartialProfitAtR,InpPartialProfitClosePercent,
+                               InpStructureTrailing,InpStructureTrailBufferPoints,
+                               InpExitOnSetupInvalidation);
 
    if(InpRunSelfTest)
      {
@@ -624,7 +649,7 @@ int OnInit(void)
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
       if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest() ||
-         !SMC_RunEntryFilterSelfTests())
+         !g_trade.RunManagementSelfTests() || !SMC_RunEntryFilterSelfTests())
          return INIT_FAILED;
      }
 
@@ -699,7 +724,7 @@ void OnTick(void)
    g_trade.SyncPositionTracking();     // recover/reconcile position state before close accounting
    g_trade.FlattenIfAsked();           // carry out an equity-stop flatten; retry until confirmed
    g_trade.RecordClosedTrade();        // write the result of a trade that just closed
-   g_trade.ManageOpenPosition();       // break-even stop, if armed
+   g_trade.ManageOpenPosition(g_detector); // break-even, partial close and structure trailing, when armed
    g_trade.RideOpenPosition(g_detector);   // opposite-block target, if riding
    if(InpEnableCISD && !ConnActive())
       ProcessCISD();                   // standalone CISD (connection OFF), independent of the OB pipeline
