@@ -1803,7 +1803,8 @@ public:
                          "confidence_cisd","confidence_spread","confidence_session","confidence_sweep",
                          "atr","spread_points","server_hour","server_session_bucket","mae_price","mfe_price",
                          "mae_r","mfe_r","risk_money","gross_profit","commission","swap","fee","net_profit",
-                         "realised_r","metadata_status");
+                         "realised_r","metadata_status","confidence_trend_score","market_trend",
+                         "atr_ratio","volatility_band");
             FileSeek(m_resultHandle,0,SEEK_END);
             uint written=FileWrite(m_resultHandle,m_openPosId,
                       TimeToString(m_openTime,TIME_DATE|TIME_SECONDS),
@@ -1824,7 +1825,12 @@ public:
                       DoubleToString(ExcursionR(m_openMFEPrice,m_openRiskPrice),3),
                       DoubleToString(m_openRiskMoney,2),DoubleToString(grossProfit,2),
                       DoubleToString(commission,2),DoubleToString(swap,2),DoubleToString(fee,2),
-                      DoubleToString(netProfit,2),DoubleToString(realisedR,3),m_openMetadataStatus);
+                      DoubleToString(netProfit,2),DoubleToString(realisedR,3),m_openMetadataStatus,
+                      DoubleToString(m_openConfidence.trendScore,3),
+                      SMC_ConfidenceTrendDirection(m_openConfidence.trendScore),
+                      m_openConfidence.volatilityRatioReady ? DoubleToString(m_openConfidence.volatilityRatio,3) : "",
+                      SMC_ConfidenceVolatilityBand(m_openConfidence.volatilityRatioReady,
+                                                    m_openConfidence.volatilityRatio));
             FileFlush(m_resultHandle);
             if(written==0)
               {

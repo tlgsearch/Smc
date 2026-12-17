@@ -131,7 +131,7 @@ input double                     InpTargetRR           = 1.0;                   
 input bool                       InpRideTrend          = false;                 // Ride the trend: hold to the nearest opposite OB, ignore the R:R target (panel default)
 input bool                       InpEntryAlert         = true;                  // Entry alert with entry / SL / TP, works with trading off (panel default)
 input bool                       InpConfidenceLog      = true;                  // Score every confirmed setup and log it (does not change any decision)
-input string                     InpConfidenceFile     = "SMC_Confidence.csv";   // Confidence log file, in the common Files folder
+input string                     InpConfidenceFile     = "SMC_Confidence_v2.csv"; // Versioned confidence event log in the common Files folder
 
 //--- Phase 2: optional entry confirmations; all OFF preserves the existing strategy
 input group "=== Phase 2 Entry Confirmation Filters ==="
@@ -150,7 +150,10 @@ input int                        InpEntryATRAvgBars             = 50;        // 
 input bool                       InpEntrySecondTF               = false;     // Require second-timeframe EMA direction agreement
 input ENUM_TIMEFRAMES             InpEntrySecondTFPeriod        = PERIOD_H4; // Second confirmation timeframe (must exceed CISD timeframe)
 input int                        InpEntrySecondTFEMAPeriod      = 50;        // EMA period on the second timeframe
-input string                     InpResultFile         = "SMC_Results_v2.csv";   // Detailed journal; preserves legacy SMC_Results.csv
+input string                     InpResultFile         = "SMC_Results_v3.csv";   // Versioned result journal with Phase 4 context
+input group "=== Phase 4 Confidence Scoring ==="
+input bool                       InpConfidenceMinScoreEnabled = false; // Optional minimum score gate; OFF preserves existing entries
+input double                     InpConfidenceMinScore = 60.0;          // Minimum score (0..100), only used when gate is enabled
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
 input int                        InpBreakEvenPoints    = 4000;                   // Legacy fixed-points trigger when ATR mode is OFF
 input group "=== Phase 3 Trade Management ==="
@@ -545,6 +548,8 @@ bool ValidateInputs(void)
     if(InpEntryATRMinRatio<=0.0 || InpEntryATRMaxRatio<=InpEntryATRMinRatio || InpEntryATRMaxRatio>10.0)
        err += "Phase 2 ATR ratio bounds must satisfy 0 < minimum < maximum <= 10. ";
     if(InpEntryATRAvgBars<20 || InpEntryATRAvgBars>500) err += "Phase 2 ATR average bars must be 20..500. ";
+   if(InpConfidenceMinScore<0.0 || InpConfidenceMinScore>100.0)
+      err += "Phase 4 minimum confidence score must be 0..100. ";
     if(InpEntrySecondTFEMAPeriod<2 || InpEntrySecondTFEMAPeriod>500) err += "Phase 2 second-TF EMA period must be 2..500. ";
    if(InpBreakEven && InpBreakEvenUseATR && (InpBreakEvenATRMult<=0.0 || InpBreakEvenATRMult>10.0))
       err += "Phase 3 ATR break-even multiplier must be > 0 and <= 10. ";
@@ -649,7 +654,8 @@ int OnInit(void)
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
       if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest() ||
-         !g_trade.RunManagementSelfTests() || !SMC_RunEntryFilterSelfTests())
+         !g_trade.RunManagementSelfTests() || !SMC_RunEntryFilterSelfTests() ||
+         !SMC_RunConfidenceSelfTests())
          return INIT_FAILED;
      }
 
@@ -1568,7 +1574,9 @@ void TradeConfirmedSetup(const SConnEvent &e)
    bool phase2FiltersEnabled=(InpEntryRequireLiquiditySweep || InpEntryRequireStrongCISD ||
                                InpEntryRequireFreshOB || InpEntryDistanceFilter ||
                                InpEntryVolatilityFilter || InpEntrySecondTF);
-   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog && !phase2FiltersEnabled)
+   bool phase4ThresholdEnabled=InpConfidenceMinScoreEnabled;
+   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog &&
+      !phase2FiltersEnabled && !phase4ThresholdEnabled)
       return;                          // not trading, alerting, scoring or filtering
    SOrderBlock ob;
    int idx = g_detector.FindById(e.obId);
@@ -1578,13 +1586,19 @@ void TradeConfirmedSetup(const SConnEvent &e)
       PrintFormat("[SMC-TRADE] confirmed setup skipped: Order Block #%I64d not found", e.obId);
       return;
      }
-   //--- Score the setup for measurement. Phase 1: logged, never acted on, so the
-   //--- weights can be fitted against realised R before they touch position size.
+   //--- Score and log every confirmed setup before optional entry filters.
+   //--- Phase 4 keeps the score floor OFF by default; no score weight changes here.
    double setupScore = 0.0;
    SSMCConfidence setupConfidence;
    ZeroMemory(setupConfidence);
    double entryReferencePrice = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
                                                         : SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   // Always record the same closed-bar ATR regime used by the optional Phase 2
+   // volatility filter, even when that filter is OFF. This is diagnostic only.
+   double atrRatio=0.0;
+   bool atrRatioReady=SMC_GetClosedATRRatio(_Symbol,g_cisdTF,InpATRPeriod,InpEntryATRAvgBars,atrRatio);
+   setupConfidence.volatilityRatio=atrRatioReady ? atrRatio : 0.0;
+   setupConfidence.volatilityRatioReady=atrRatioReady;
    {
       double entryPx = entryReferencePrice;
       double stopPx  = (e.dir == SMC_DIR_BULL) ? ob.bottom : ob.top;
@@ -1593,6 +1607,8 @@ void TradeConfirmedSetup(const SConnEvent &e)
                                        e.sweepTime, e.time, riskPx,
                                        PeriodSeconds(g_obTF), PeriodSeconds(g_cisdTF));
       setupScore = setupConfidence.total;
+      setupConfidence.volatilityRatio=atrRatioReady ? atrRatio : 0.0;
+      setupConfidence.volatilityRatioReady=atrRatioReady;
       if(InpConfidenceLog)
          PrintFormat("[SMC-SCORE] OB #%I64d %s %s", e.obId,
                      e.dir == SMC_DIR_BULL ? "BUY" : "SELL", SMC_ConfidenceText(setupConfidence));
@@ -1603,6 +1619,13 @@ void TradeConfirmedSetup(const SConnEvent &e)
          SMC_ConfidenceLog(InpConfidenceFile, setupConfidence, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
         }
    }
+
+   if(!SMC_ConfidencePasses(setupScore,InpConfidenceMinScoreEnabled,InpConfidenceMinScore))
+     {
+      PrintFormat("[SMC-SCORE] REJECTED OB #%I64d CISD #%I64d: score %.1f is below configured minimum %.1f",
+                  e.obId,e.cisdId,setupScore,InpConfidenceMinScore);
+      return;
+     }
 
    //--- Retrieve the exact CISD confirmation snapshot linked to this event.
    //--- The hit ledger is keyed by sequence and CISD identity and avoids
@@ -1622,11 +1645,6 @@ void TradeConfirmedSetup(const SConnEvent &e)
            }
         }
      }
-
-   bool atrRatioReady=true;
-   double atrRatio=1.0;
-   if(InpEntryVolatilityFilter)
-      atrRatioReady=SMC_GetClosedATRRatio(_Symbol,g_cisdTF,InpATRPeriod,InpEntryATRAvgBars,atrRatio);
 
    int secondTFDirection=0;
    int secondTFSeconds=0;
