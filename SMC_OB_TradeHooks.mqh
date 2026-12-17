@@ -165,24 +165,25 @@ private:
               originalVolume-currentVolume>volumeStep*0.5);
      }
 
-   //--- A retest is an exit signal only when it occurs after entry and opposes
-   //--- the live position. OB creation may legitimately predate the entry.
-   bool IsPostEntryOppositeRetest(const SSMCEvent &e,const int positionDir,
-                                  const datetime opened) const
+   //--- The detector emits live events only after the relevant closed bar is
+   //--- processed. Its timestamp is the bar-open time, not the confirmation time,
+   //--- so compare event lifecycle/type and the currently open position, not e.time.
+   //--- OB creation may legitimately predate the trade entry.
+   bool IsEligibleOppositeRetestEvent(const SSMCEvent &e,const int positionDir,
+                                      const datetime opened) const
      {
       return (!e.historical && e.type==SMC_EVT_OB_RETEST &&
               (e.dir==SMC_DIR_BULL || e.dir==SMC_DIR_BEAR) &&
-              e.dir!=positionDir && opened>0 && e.time>opened);
+              e.dir!=positionDir && opened>0);
      }
 
-   //--- Mitigation is deliberately not invalidation. Only a confirmed invalidation
-   //--- of the original entry OB, after this position opened, may trigger this exit.
-   bool IsOriginalSetupInvalidation(const SSMCEvent &e,const long originalObId,
-                                    const datetime opened) const
+   //--- Mitigation is deliberately not invalidation. The live event handler only
+   //--- evaluates this after locating the open position; match the original entry OB.
+   bool IsEligibleOriginalInvalidationEvent(const SSMCEvent &e,const long originalObId,
+                                            const datetime opened) const
      {
       return (!e.historical && e.type==SMC_EVT_OB_INVALIDATED &&
-              originalObId>0 && e.obId==originalObId &&
-              opened>0 && e.time>opened);
+              originalObId>0 && e.obId==originalObId && opened>0);
      }
 
    void SavePositionState(void) const
@@ -836,7 +837,7 @@ private:
       datetime opened=0;
       if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
          return false;
-      if(!IsOriginalSetupInvalidation(e,m_openObId,opened))
+      if(!IsEligibleOriginalInvalidationEvent(e,m_openObId,opened))
          return false;
       long identifier=PositionGetInteger(POSITION_IDENTIFIER);
       if(!CloseConfirmed(ticket,identifier,"setup_invalidated"))
@@ -1540,32 +1541,35 @@ public:
       event.type=SMC_EVT_OB_RETEST;
       event.dir=SMC_DIR_BEAR;
       event.time=(datetime)1200;
-      bool postEntryOpposite=IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1000);
-      bool preEntryRetestIgnored=!IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1300);
-      bool sameDirectionIgnored=!IsPostEntryOppositeRetest(event,SMC_DIR_BEAR,(datetime)1000);
+      bool postEntryOpposite=IsEligibleOppositeRetestEvent(event,SMC_DIR_BULL,(datetime)1000);
+      // Event time is the bar-open timestamp and may precede position open time;
+      // the live, just-confirmed event must still be evaluated.
+      bool closedBarTimeAccepted=IsEligibleOppositeRetestEvent(event,SMC_DIR_BULL,(datetime)1300);
+      bool noPositionRetestIgnored=!IsEligibleOppositeRetestEvent(event,SMC_DIR_BULL,(datetime)0);
+      bool sameDirectionIgnored=!IsEligibleOppositeRetestEvent(event,SMC_DIR_BEAR,(datetime)1000);
       event.type=SMC_EVT_OB_MITIGATED;
-      bool mitigationNotOppositeExit=!IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1000);
+      bool mitigationNotOppositeExit=!IsEligibleOppositeRetestEvent(event,SMC_DIR_BULL,(datetime)1000);
       event.type=SMC_EVT_OB_INVALIDATED;
       event.obId=42;
-      bool originalInvalidation=IsOriginalSetupInvalidation(event,42,(datetime)1000);
-      bool unrelatedInvalidation=!IsOriginalSetupInvalidation(event,43,(datetime)1000);
-      bool preEntryInvalidationIgnored=!IsOriginalSetupInvalidation(event,42,(datetime)1300);
+      bool originalInvalidation=IsEligibleOriginalInvalidationEvent(event,42,(datetime)1000);
+      bool unrelatedInvalidation=!IsEligibleOriginalInvalidationEvent(event,43,(datetime)1000);
+      bool noPositionInvalidationIgnored=!IsEligibleOriginalInvalidationEvent(event,42,(datetime)0);
       event.type=SMC_EVT_OB_MITIGATED;
-      bool mitigationNotInvalidation=!IsOriginalSetupInvalidation(event,42,(datetime)1000);
+      bool mitigationNotInvalidation=!IsEligibleOriginalInvalidationEvent(event,42,(datetime)1000);
       event.type=SMC_EVT_OB_INVALIDATED;
       event.historical=true;
-      bool historicalInvalidationIgnored=!IsOriginalSetupInvalidation(event,42,(datetime)1000);
+      bool historicalInvalidationIgnored=!IsEligibleOriginalInvalidationEvent(event,42,(datetime)1000);
       bool validInputs=(m_beATRMult>0.0 && m_partialAtR>0.0 &&
                         m_partialClosePct>0.0 && m_partialClosePct<100.0 &&
                         m_structureTrailBufferPoints>=0);
       bool ok=halfClose && protectsMinimum && thirds && recoversPartial &&
-              postEntryOpposite && preEntryRetestIgnored && sameDirectionIgnored &&
-              mitigationNotOppositeExit && originalInvalidation && unrelatedInvalidation &&
-              preEntryInvalidationIgnored && mitigationNotInvalidation &&
-              historicalInvalidationIgnored && validInputs;
+              postEntryOpposite && closedBarTimeAccepted && noPositionRetestIgnored &&
+              sameDirectionIgnored && mitigationNotOppositeExit && originalInvalidation &&
+              unrelatedInvalidation && noPositionInvalidationIgnored &&
+              mitigationNotInvalidation && historicalInvalidationIgnored && validInputs;
       Print("[SMC-TRADE][TEST] Phase 3 management calculations ",
             ok ? "PASSED" : "FAILED",
-            " (broker volume rules, restart-safe partials, post-entry opposite retests, mitigation/invalidation separation)");
+            " (broker volume rules, restart-safe partials, live closed-bar retests, mitigation/invalidation separation)");
       return ok;
      }
 
@@ -1984,7 +1988,7 @@ public:
       if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
          return false;
       long identifier=PositionGetInteger(POSITION_IDENTIFIER);
-      if(!IsPostEntryOppositeRetest(e,posDir,opened))
+      if(!IsEligibleOppositeRetestEvent(e,posDir,opened))
          return false;
       int idx=det.FindById(e.obId);
       SOrderBlock ob;
