@@ -118,7 +118,7 @@ bool SMC_EntryFiltersPass(const SOrderBlock &ob,const SConnEvent &event,
 
    if(requireStrongCISD)
      {
-      if(cisd.id<=0 || cisd.dir!=event.dir || cisd.confirmTime!=event.time ||
+      if(cisdPeriodSeconds<=0 || cisd.id<=0 || cisd.dir!=event.dir || cisd.confirmTime!=event.time ||
          cisd.seriesCount<minSeriesCandles || ob.atr<=0.0)
         {
          reason="CISD series or confirmation metadata did not meet the strong-confirmation requirement";
