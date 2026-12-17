@@ -124,7 +124,7 @@ jobs:
           ./scripts/windows-ci/Run-SelfTests.ps1
 
       - name: Run XAUUSD Gold historical trading test
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_gold_backtest) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[gold-backtest]')) }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_gold_backtest) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[gold-backtest]')) || (github.event_name == 'pull_request' && contains(github.event.pull_request.body, '[phase4-gold-analysis]')) }}
         shell: pwsh
         env:
           SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
