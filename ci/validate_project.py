@@ -90,7 +90,7 @@ def main() -> None:
         fail("Phase 2 entry filter implementation is incomplete: " + ", ".join(missing_phase2))
     if "SMC_RunEntryFilterSelfTests()" not in source:
         fail("Phase 2 entry-filter self-tests are not wired into EA startup")
-    call_match = re.search(r"SMC_EntryFiltersPass\\(ob,e,setupCISD,PeriodSeconds\\(g_obTF\\),PeriodSeconds\\(g_cisdTF\\),([\\s\\S]*?)\\);", source)
+    call_match = re.search(r"SMC_EntryFiltersPass\(ob,e,setupCISD,PeriodSeconds\(g_obTF\),PeriodSeconds\(g_cisdTF\),([\s\S]*?)\);", source)
     if not call_match or not call_match.group(1).lstrip().startswith("entryReferencePrice,"):
         fail("Phase 2 entry-distance filter must use the same executable quote as order entry")
     if "double entryPx = entryReferencePrice;" not in source:
