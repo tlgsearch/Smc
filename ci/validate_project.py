@@ -9,6 +9,7 @@ EA = ROOT / "SMC_OrderBlock_EA.mq5"
 REQUIRED = [
     EA,
     ROOT / "SMC_OB_SelfTest.mqh",
+    ROOT / "SMC_OB_TradeHooks.mqh",
     ROOT / "SMC_CISD_SelfTest.mqh",
     ROOT / "SMC_Connect_SelfTest.mqh",
     ROOT / "SMC_OB_PanelTest.mqh",
@@ -46,6 +47,23 @@ def main() -> None:
     if "InpRunSelfTest" not in source:
         fail("EA self-test switch InpRunSelfTest is missing")
     print("PASS: core deterministic self-test suites are wired into the EA")
+
+    trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
+    retry_requirements = (
+        "TRADE_RETCODE_MARKET_CLOSED",
+        "m_deferredNextAttempt=now+30",
+        "m_deferredAttempts>=5",
+        "DeferredWindowOpen(m_deferredSignalTime",
+        "RunDeferredRetrySelfTest",
+    )
+    missing_retry = [item for item in retry_requirements if item not in trade_source]
+    if missing_retry:
+        fail("market-closed retry safety is incomplete: " + ", ".join(missing_retry))
+    if source.count("g_trade.RetryDeferredEntry();") != 2:
+        fail("bounded market-closed retries must be serviced by both OnTick and OnTimer")
+    if "e.time, PeriodSeconds(g_cisdTF)" not in source:
+        fail("deferred entries must expire against the original CISD confirmation window")
+    print("PASS: market-closed entry retries are bounded, signal-expiring, and serviced on tick/timer")
 
     presets = sorted((ROOT / "presets").rglob("*.set"))
     if not presets:
