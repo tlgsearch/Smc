@@ -99,7 +99,7 @@ $required = @(
   @{ Name = "CISD"; Pattern = "\[SMC-CISD\]\[TEST\].*ALL PASSED" },
   @{ Name = "Connection"; Pattern = "\[SMC-CONN\]\[TEST\].*PASSED.*[0-9]+ checks passed, 0 failed" },
   @{ Name = "CISD panel wiring"; Pattern = "\[SMC-CISD\]\[TEST\] Panel wiring ALL PASSED" },
-  @{ Name = "Connection panel wiring"; Pattern = "\[SMC-CONN\]\[TEST\] panel wiring ALL PASSED" }
+  @{ Name = "Connection panel wiring"; Pattern = "\[SMC-CONN\]\[TEST\] panel wiring ALL PASSED" },
   @{ Name = "Phase 3 trade-management calculations"; Pattern = "\[SMC-TRADE\]\[TEST\] Phase 3 management calculations PASSED" },
   @{ Name = "Phase 4 confidence classification and optional gate"; Pattern = "\[SMC-SCORE\]\[TEST\] Phase 4 confidence classification and optional gate PASSED" }
 )
