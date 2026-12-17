@@ -109,6 +109,7 @@ private:
       Store("dayHalted",m_dayHalted ? 1.0 : 0.0);
       Store("weekHalted",m_weekHalted ? 1.0 : 0.0);
       Store("halted",m_halted ? 1.0 : 0.0);
+      GlobalVariablesFlush();
      }
 
    static datetime DayOf(const datetime t)
@@ -129,6 +130,24 @@ private:
       TimeToStruct(t,d);
       int back=(d.day_of_week==0) ? -1 : d.day_of_week-1;
       return DayOf(t)-back*86400;
+     }
+
+   static bool LossLimitBreached(const double baseline,const double equity,const double pct)
+     {
+      return (baseline>0.0 && pct>0.0 &&
+              equity<=baseline*(1.0-pct/100.0));
+     }
+
+   static int NextConsecutiveLossCount(const int current,const double closedProfit)
+     {
+      return (closedProfit<0.0 ? current+1 : 0);
+     }
+
+   static bool ConsecutiveLockActive(const int losses,const int maximum,
+                                     const datetime lastLoss,const datetime now)
+     {
+      return (maximum>0 && losses>=maximum && lastLoss>0 &&
+              DayOf(now)<=DayOf(lastLoss));
      }
 
    void RollPeriods(const datetime now,const double equity)
@@ -293,8 +312,7 @@ public:
          changed=true;
         }
 
-      if(!m_dayHalted && m_dailyPct>0.0 && m_dayStartEquity>0.0 &&
-         equity<=m_dayStartEquity*(1.0-m_dailyPct/100.0))
+      if(!m_dayHalted && LossLimitBreached(m_dayStartEquity,equity,m_dailyPct))
         {
          m_dayHalted=true;
          changed=true;
@@ -302,8 +320,7 @@ public:
                      equity,m_dailyPct,m_dayStartEquity);
         }
 
-      if(!m_weekHalted && m_weeklyPct>0.0 && m_weekStartEquity>0.0 &&
-         equity<=m_weekStartEquity*(1.0-m_weeklyPct/100.0))
+      if(!m_weekHalted && LossLimitBreached(m_weekStartEquity,equity,m_weeklyPct))
         {
          m_weekHalted=true;
          changed=true;
@@ -333,16 +350,15 @@ public:
          return;
       m_dayRealised+=profit;
       m_weekRealised+=profit;
+      m_consec=NextConsecutiveLossCount(m_consec,profit);
       if(profit<0.0)
         {
-         m_consec++;
          m_lastLossTime=TimeCurrent();
          if(m_on && m_maxConsec>0 && m_consec>=m_maxConsec)
             PrintFormat("[SMC-GUARD] %d consecutive losses reached; no new trades until the next server day",
                         m_consec);
         }
-      else
-         m_consec=0; // a profitable or breakeven close ends the losing sequence
+      // A profitable or breakeven close resets the consecutive-loss sequence.
       Persist();
      }
 
@@ -400,7 +416,7 @@ public:
          m_lastBlock=GUARD_DAILY_LOSS;
       else if(m_weekHalted)
          m_lastBlock=GUARD_WEEKLY_LOSS;
-      else if(m_maxConsec>0 && m_consec>=m_maxConsec && !NewSessionSinceLastLoss())
+      else if(ConsecutiveLockActive(m_consec,m_maxConsec,m_lastLossTime,TimeCurrent()))
          m_lastBlock=GUARD_CONSEC_LOSSES;
       else if(SpreadTooWide(riskPrice))
          m_lastBlock=GUARD_SPREAD;
@@ -431,6 +447,26 @@ public:
          Print("[SMC-GUARD] capital protection ",on ? "ON" : "OFF");
       m_on=on;
       Persist();
+     }
+
+   bool RunSelfTests(void) const
+     {
+      datetime lossTime=StringToTime("2026.01.05 10:00:00");
+      bool daily=(LossLimitBreached(10000.0,9800.0,2.0) &&
+                  !LossLimitBreached(10000.0,9800.01,2.0));
+      bool weekly=(LossLimitBreached(10000.0,9600.0,4.0) &&
+                   !LossLimitBreached(10000.0,9600.01,4.0));
+      bool floatingEquity=LossLimitBreached(10000.0,9790.0,2.0);
+      bool streak=(NextConsecutiveLossCount(4,-1.0)==5 &&
+                   NextConsecutiveLossCount(4,0.0)==0 &&
+                   NextConsecutiveLossCount(4,1.0)==0);
+      bool streakPause=(ConsecutiveLockActive(5,5,lossTime,lossTime+3600) &&
+                        !ConsecutiveLockActive(5,5,lossTime,lossTime+86400) &&
+                        !ConsecutiveLockActive(4,5,lossTime,lossTime+3600));
+      bool ok=daily && weekly && floatingEquity && streak && streakPause;
+      Print("[SMC-GUARD][TEST] daily 2%, weekly 4%, equity-based breach and consecutive-loss pause ",
+            ok ? "PASSED" : "FAILED");
+      return ok;
      }
 
    // Manual period re-arm: only the selected period is rebased. The configured
