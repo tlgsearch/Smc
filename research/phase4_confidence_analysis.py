@@ -66,7 +66,7 @@ def trade_metrics(rows: Sequence[Mapping]) -> dict:
     ordered=sorted(rows,key=lambda x:x["close_time"]); count=len(ordered)
     if not count:
         return {"trades":0,"wins":0,"losses":0,"breakeven":0,"win_rate_pct":0.0,"net_profit":0.0,
-                "profit_factor_r":0.0,"expectancy_r":0.0,"average_r":0.0,"max_drawdown_r":0.0,"average_score":0.0}
+                "profit_factor_r":0.0,"expectancy_r":0.0,"average_r":0.0,"max_drawdown_r":0.0,"scored_trades":0,"average_score":0.0}
     rs=[float(x["realised_r"]) for x in ordered]
     positive=sum(v for v in rs if v>0); negative=-sum(v for v in rs if v<0)
     wins=sum(v>0 for v in rs); losses=sum(v<0 for v in rs); breakeven=count-wins-losses
@@ -85,7 +85,7 @@ def trade_metrics(rows: Sequence[Mapping]) -> dict:
 def grouped_rows(rows: Sequence[Mapping], field: str) -> list[dict]:
     groups=defaultdict(list)
     for row in rows:
-        value=score_bucket(float(row["score"])) if field=="score" else row[field]
+        value=score_bucket(row["score"]) if field=="score" else row[field]
         groups[str(value)].append(row)
     return [{"group":name,**trade_metrics(group)} for name,group in sorted(groups.items())]
 
