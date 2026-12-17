@@ -50,7 +50,7 @@ $logRoots = @(
 ) | Where-Object { $_ -and (Test-Path $_) }
 
 function Get-TesterJournalText {
-  param([datetime]$Started)
+  param([datetime]$Started, [hashtable]$PriorLineCounts = @{})
   $files = @()
   foreach ($root in $logRoots) {
     $files += Get-ChildItem -Path $root -Recurse -File -Filter "*.log" -ErrorAction SilentlyContinue |
@@ -61,11 +61,18 @@ function Get-TesterJournalText {
   $agentFiles = @($files | Where-Object { $_.FullName -match '[\\/]Tester[\\/]Agent-[^\\/]+[\\/]logs[\\/]' })
   if ($agentFiles.Count -gt 0) { $files = $agentFiles }
   $parts = foreach ($file in $files) {
-    "===== $($file.FullName) ====="
-    Get-Content $file.FullName
+    $allLines = @(Get-Content $file.FullName)
+    $skip = 0
+    if ($PriorLineCounts.ContainsKey($file.FullName)) {
+      $skip = [int]$PriorLineCounts[$file.FullName]
+    }
+    if ($skip -lt $allLines.Count) {
+      "===== $($file.FullName) ====="
+      $allLines | Select-Object -Skip $skip
+    }
   }
   $result = $parts -join [Environment]::NewLine
-  if ([string]::IsNullOrWhiteSpace($result)) { throw "MT5 tester produced an empty journal." }
+  if ([string]::IsNullOrWhiteSpace($result)) { throw "MT5 tester produced no new journal lines." }
   return $result
 }
 
@@ -160,9 +167,15 @@ foreach ($variant in $variants) {
 
   Write-Host "Running Phase 2 test $($variant.Label): $($variant.Name) ($symbol H1, $fromDate-$toDate, 0.01 lots, RR 1:1)."
   Write-Host "This pass is a Strategy Tester simulation only; it does not place a live or demo-chart order."
+  $priorLineCounts = @{}
+  foreach ($root in $logRoots) {
+    Get-ChildItem -Path $root -Recurse -File -Filter "*.log" -ErrorAction SilentlyContinue | ForEach-Object {
+      $priorLineCounts[$_.FullName] = (Get-Content $_.FullName).Count
+    }
+  }
   $started = Get-Date
   $process = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -Wait -PassThru
-  $journal = Get-TesterJournalText -Started $started
+  $journal = Get-TesterJournalText -Started $started -PriorLineCounts $priorLineCounts
   $journalPath = Join-Path $reports ("phase2-" + $variant.Label.ToLowerInvariant() + ".log")
   $journal | Set-Content -Path $journalPath
 
