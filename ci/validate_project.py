@@ -364,6 +364,32 @@ def main() -> None:
         fail("each stronger-CISD OOS tester pass must have a bounded fifteen-minute timeout")
     print("PASS: stronger-CISD diagnostics, exact hit lookup, one-candle tests, disjoint OOS matrix and bounded MT5 process timeouts are wired")
 
+    # Phase 6 one-factor-at-a-time H1 OB -> M5 CISD connection diagnostics.
+    phase6_runner = ROOT / "scripts" / "windows-ci" / "Run-Phase6-Connection-Diagnostics.ps1"
+    phase6_tests = ROOT / "ci" / "test_phase6_connection_diagnostics.py"
+    phase6_docs = ROOT / "docs" / "PHASE_6_CONNECTION_DIAGNOSTICS.md"
+    if not phase6_runner.is_file() or not phase6_tests.is_file() or not phase6_docs.is_file():
+        fail("Phase 6 connection-diagnostic runner, tests or documentation are missing")
+    phase6_source = phase6_runner.read_text(encoding="utf-8", errors="replace")
+    for required in (
+        "RR_Forward_Baseline_1R.set",
+        "trend-off", "mitigation-off", "multi-retest",
+        "InpTrendFilter", "InpConnMitigationStops", "InpConnRetestMode",
+        "InpTargetRR", "InpLots", "InpGuardDailyLoss", "InpGuardWeeklyLoss",
+        "InpGuardMaxConsec", "InpGuardEquityStop",
+        "[TESTER_STATS]", "rawCISD=", "SMC-ENTRY-FILTER",
+        "WinRatePct", "ProfitFactor", "EquityDrawdownPct",
+        "Model=4", "2023.10.01", "2026.12.15",
+    ):
+        if required not in phase6_source:
+            fail(f"Phase 6 connection-diagnostic runner is missing required control or metric: {required}")
+    connection_source = (ROOT / "SMC_Connect_Engine.mqh").read_text(encoding="utf-8", errors="replace")
+    if "m_st.cisdConfirmedRaw++;" not in connection_source:
+        fail("Phase 6 raw confirmed-CISD diagnostic counter is not incremented")
+    if not re.search(r"rawCISD=%d trendAccepted=%d trendRejected=%d", connection_source):
+        fail("Phase 6 connection summary does not expose raw, trend-accepted and trend-rejected CISD counts")
+    print("PASS: Phase 6 connection-diagnostic matrix, raw CISD instrumentation and Strategy Tester metrics are wired")
+
     print("NOTE: MetaEditor compilation and Strategy Tester execution require a Windows MT5 environment; this Linux CI job does not claim to perform either.")
     print("PASS: SMC repository validation completed")
 
