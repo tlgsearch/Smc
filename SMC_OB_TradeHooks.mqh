@@ -226,7 +226,13 @@ private:
          return false;
       int digits=VolumeDigits(step);
       double raw=total*percent/100.0;
-      closeVolume=NormalizeDouble(MathFloor(raw/step+1e-9)*step,digits);
+      double units=raw/step;
+      double nearest=MathRound(units);
+      // Percentages such as 33.33% of 0.03 lots are 0.009999:
+      // effectively one 0.01 lot step, despite a tiny decimal shortfall.
+      if(MathAbs(raw-nearest*step)<=step*0.001)
+         units=nearest;
+      closeVolume=NormalizeDouble(MathFloor(units+1e-9)*step,digits);
       remainingVolume=NormalizeDouble(total-closeVolume,digits);
       if(closeVolume<minimum-1e-9 || remainingVolume<minimum-1e-9 ||
          closeVolume>=total-1e-9)
