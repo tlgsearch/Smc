@@ -28,8 +28,9 @@ The hosted machine is discarded after the job.
   1:1 target, and the preset's capital guards (daily 2%, weekly 4%, five
   consecutive losses, 12% equity stop, and spread guard 3% of initial risk).
   The full-period pass may use generated ticks before the broker's real-tick
-  history begins. Only the second, date-bounded pass is labelled strict
-  real-tick-only.
+  history begins. The second, date-bounded pass measures the minute bars that
+  still require generated-tick fallback and requires at least 99% real-tick
+  coverage; it is not described as 100% real ticks.
 - For the Gold test, InpEnableTrading=true applies only inside MT5 Strategy
   Tester. MT5 simulates fills against historical prices. It does not send
   orders to the broker's live or demo account. Demo credentials are held in
@@ -60,8 +61,9 @@ Use a dedicated DEMO account only. Never use live-account credentials.
 3. The XAUUSD Strategy Tester checks that historical XAUUSD data is available,
    the trading engine can submit and confirm simulated entries, the Gold preset
    applies its 0.01-lot sizing, and each confirmed entry logs its stop-loss and
-   take-profit. The tester also records profit, trade count, win rate, profit
-   factor and drawdown for review.
+   take-profit. The second run also measures the broker tick-history coverage
+   and records the number of minute bars that needed generated-tick fallback.
+   Both tests record profit, trade count, win rate, profit factor and drawdown.
 4. The Gold preset's earlier reported backtest metrics were selected from a set
    of configurations and are not a guarantee. The new run is a technical
    execution check, not proof of future profitability or a fully independent
@@ -76,9 +78,10 @@ Use a dedicated DEMO account only. Never use live-account credentials.
 - If MetaEditor is not found, inspect the discovered installation directory.
 - If compilation fails, download the workflow artifact and inspect
   metaeditor-compile.log.
-- If the Gold run reports no history or no TESTER_STATS summary, check that
-  the broker account has access to the exact XAUUSD instrument and that MT5
-  can download its H1/M5/M1 history. The workflow deliberately does not guess
+- If the Gold run reports no history, no TESTER_STATS summary, or less than
+  99% real-tick coverage in the date-bounded pass, check that the broker account
+  has access to the exact XAUUSD instrument and that MT5 can download its
+  H1/M5/M1 and tick history. The workflow deliberately does not guess
   alternative suffixes such as XAUUSDm.
 - If the Gold run completes with zero trades, treat it as inconclusive. Do not
   change strategy rules merely to force a trade count; inspect signal,
