@@ -156,6 +156,35 @@ private:
       return GlobalVariableCheck(key) ? GlobalVariableGet(key) : fallback;
      }
 
+   //--- If broker execution succeeded just before a terminal crash, the persisted
+   //--- original volume still lets us recognize the completed partial on restart.
+   bool PartialVolumeWasReduced(const double originalVolume,const double currentVolume,
+                                const double volumeStep) const
+     {
+      return (originalVolume>0.0 && currentVolume>=0.0 && volumeStep>0.0 &&
+              originalVolume-currentVolume>volumeStep*0.5);
+     }
+
+   //--- A retest is an exit signal only when it occurs after entry and opposes
+   //--- the live position. OB creation may legitimately predate the entry.
+   bool IsPostEntryOppositeRetest(const SSMCEvent &e,const int positionDir,
+                                  const datetime opened) const
+     {
+      return (!e.historical && e.type==SMC_EVT_OB_RETEST &&
+              (e.dir==SMC_DIR_BULL || e.dir==SMC_DIR_BEAR) &&
+              e.dir!=positionDir && opened>0 && e.time>opened);
+     }
+
+   //--- Mitigation is deliberately not invalidation. Only a confirmed invalidation
+   //--- of the original entry OB, after this position opened, may trigger this exit.
+   bool IsOriginalSetupInvalidation(const SSMCEvent &e,const long originalObId,
+                                    const datetime opened) const
+     {
+      return (!e.historical && e.type==SMC_EVT_OB_INVALIDATED &&
+              originalObId>0 && e.obId==originalObId &&
+              opened>0 && e.time>opened);
+     }
+
    void SavePositionState(void) const
      {
       if(m_openPosId<=0)
@@ -798,14 +827,16 @@ private:
       return true;
      }
 
-   bool CloseOnSetupInvalidation(const long obId,const bool historical)
+   bool CloseOnSetupInvalidation(const SSMCEvent &e)
      {
-      if(!m_exitOnInvalidation || historical || obId<=0 || obId!=m_openObId)
+      if(!m_exitOnInvalidation || e.obId<=0 || e.obId!=m_openObId)
          return false;
       ulong ticket=0;
       int dir=0;
       datetime opened=0;
       if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
+         return false;
+      if(!IsOriginalSetupInvalidation(e,m_openObId,opened))
          return false;
       long identifier=PositionGetInteger(POSITION_IDENTIFIER);
       if(!CloseConfirmed(ticket,identifier,"setup_invalidated"))
@@ -816,7 +847,7 @@ private:
          return false;
         }
       m_invalidationExits++;
-      m_last=StringFormat("closed position because original Order Block #%I64d was confirmed invalidated",obId);
+      m_last=StringFormat("closed position because original Order Block #%I64d was confirmed invalidated",e.obId);
       Print("[SMC-TRADE] ",m_last);
       return true;
      }
@@ -1096,12 +1127,22 @@ public:
          double savedMoney=ReadPositionState(identifier,"MONEY",0.0);
          double savedVolume=ReadPositionState(identifier,"VOL",0.0);
          double savedTime=ReadPositionState(identifier,"TIME",0.0);
+         bool recoveredPartial=false;
          if(savedEntry>0.0) m_openEntryPrice=savedEntry;
          if(savedSL>0.0) m_openInitialSL=savedSL;
          if(savedTP>0.0) m_openInitialTP=savedTP;
          if(savedRisk>0.0) m_openRiskPrice=savedRisk;
          if(savedMoney>0.0) m_openRiskMoney=savedMoney;
-         if(savedVolume>0.0) m_openVolume=savedVolume;
+         if(savedVolume>0.0)
+           {
+            m_openVolume=savedVolume;
+            double volumeStep=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+            if(PartialVolumeWasReduced(savedVolume,volume,volumeStep))
+              {
+               m_partialDone=true;
+               recoveredPartial=true;
+              }
+           }
          if(savedTime>0.0) m_openTime=(datetime)savedTime;
          m_openSpreadPoints=0.0;
          m_openServerHour=-1;
@@ -1129,6 +1170,12 @@ public:
          MqlDateTime openedParts;
          TimeToStruct(opened,openedParts);
          m_openServerHour=openedParts.hour;
+         if(recoveredPartial)
+           {
+            SavePositionState();
+            PrintFormat("[SMC-TRADE] recovered completed partial close for position %I64d from broker volume (original %.4f, remaining %.4f); duplicate partial suppressed",
+                        m_openPosId,m_openVolume,volume);
+           }
          PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; metadata %s, estimated risk %.2f",
                      m_openPosId,m_openMetadataStatus,m_openRiskMoney);
         }
@@ -1486,13 +1533,39 @@ public:
       bool thirds=PartialCloseVolume(0.03,33.33,0.01,0.01,closeVolume,remainingVolume) &&
                   MathAbs(closeVolume-0.01)<1e-9 &&
                   MathAbs(remainingVolume-0.02)<1e-9;
+      bool recoversPartial=PartialVolumeWasReduced(0.02,0.01,0.01) &&
+                           !PartialVolumeWasReduced(0.02,0.02,0.01);
+      SSMCEvent event;
+      ZeroMemory(event);
+      event.type=SMC_EVT_OB_RETEST;
+      event.dir=SMC_DIR_BEAR;
+      event.time=(datetime)1200;
+      bool postEntryOpposite=IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1000);
+      bool preEntryRetestIgnored=!IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1300);
+      bool sameDirectionIgnored=!IsPostEntryOppositeRetest(event,SMC_DIR_BEAR,(datetime)1000);
+      event.type=SMC_EVT_OB_MITIGATED;
+      bool mitigationNotOppositeExit=!IsPostEntryOppositeRetest(event,SMC_DIR_BULL,(datetime)1000);
+      event.type=SMC_EVT_OB_INVALIDATED;
+      event.obId=42;
+      bool originalInvalidation=IsOriginalSetupInvalidation(event,42,(datetime)1000);
+      bool unrelatedInvalidation=!IsOriginalSetupInvalidation(event,43,(datetime)1000);
+      bool preEntryInvalidationIgnored=!IsOriginalSetupInvalidation(event,42,(datetime)1300);
+      event.type=SMC_EVT_OB_MITIGATED;
+      bool mitigationNotInvalidation=!IsOriginalSetupInvalidation(event,42,(datetime)1000);
+      event.type=SMC_EVT_OB_INVALIDATED;
+      event.historical=true;
+      bool historicalInvalidationIgnored=!IsOriginalSetupInvalidation(event,42,(datetime)1000);
       bool validInputs=(m_beATRMult>0.0 && m_partialAtR>0.0 &&
                         m_partialClosePct>0.0 && m_partialClosePct<100.0 &&
                         m_structureTrailBufferPoints>=0);
-      bool ok=halfClose && protectsMinimum && thirds && validInputs;
+      bool ok=halfClose && protectsMinimum && thirds && recoversPartial &&
+              postEntryOpposite && preEntryRetestIgnored && sameDirectionIgnored &&
+              mitigationNotOppositeExit && originalInvalidation && unrelatedInvalidation &&
+              preEntryInvalidationIgnored && mitigationNotInvalidation &&
+              historicalInvalidationIgnored && validInputs;
       Print("[SMC-TRADE][TEST] Phase 3 management calculations ",
             ok ? "PASSED" : "FAILED",
-            " (partial 0.02->0.01+0.01, minimum-volume protection, bounded percentages)");
+            " (broker volume rules, restart-safe partials, post-entry opposite retests, mitigation/invalidation separation)");
       return ok;
      }
 
@@ -1911,11 +1984,11 @@ public:
       if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
          return false;
       long identifier=PositionGetInteger(POSITION_IDENTIFIER);
-      if(e.dir==posDir)
+      if(!IsPostEntryOppositeRetest(e,posDir,opened))
          return false;
       int idx=det.FindById(e.obId);
       SOrderBlock ob;
-      if(idx<0 || !det.GetOB(idx,ob) || ob.confirmTime<=opened)
+      if(idx<0 || !det.GetOB(idx,ob))
          return false;
       if(!CloseConfirmed(ticket,identifier,"opposite_ob_retest"))
         {
@@ -1936,13 +2009,13 @@ public:
      {
       OnOppositeBlockRetest(e,det,false);
       if(e.type==SMC_EVT_OB_INVALIDATED)
-         CloseOnSetupInvalidation(e.obId,e.historical);
+         CloseOnSetupInvalidation(e);
      }
    void OnZOrderEvent(const SSMCEvent &e,const CSMCDetector &zdet)
      {
       OnOppositeBlockRetest(e,zdet,true);
       if(e.type==SMC_EVT_OB_INVALIDATED)
-         CloseOnSetupInvalidation(e.obId,e.historical);
+         CloseOnSetupInvalidation(e);
      }
    void OnCISDEvent(const int type,const long id,const int dir,const datetime t,
                     const double price,const bool historical) { }
