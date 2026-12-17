@@ -590,6 +590,8 @@ int OnInit(void)
       CSMCSelfTest test;
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
+      if(!g_trade.RunDeferredRetrySelfTest())
+         return INIT_FAILED;
      }
 
    if(g_usePanel)
@@ -660,6 +662,7 @@ void OnTick(void)
   {
    g_guard.Update();                   // sticky daily/weekly equity limits and high-water stop
    g_trade.RefreshPendingOrder();
+   g_trade.RetryDeferredEntry();       // retry only fresh market-closed entries within the CISD window
    g_trade.SyncPositionTracking();     // recover/reconcile position state before close accounting
    g_trade.FlattenIfAsked();           // carry out an equity-stop flatten; retry until confirmed
    g_trade.RecordClosedTrade();        // write the result of a trade that just closed
@@ -687,6 +690,7 @@ void OnTimer(void)
   {
    g_guard.Update();
    g_trade.RefreshPendingOrder();
+   g_trade.RetryDeferredEntry();       // timer retries while the chart receives no market ticks
    g_trade.SyncPositionTracking();
    g_trade.FlattenIfAsked();
    g_trade.RecordClosedTrade();
@@ -1533,7 +1537,8 @@ void TradeConfirmedSetup(const SConnEvent &e)
          SMC_ConfidenceLog(InpConfidenceFile, conf, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
         }
      }
-   g_trade.OnSignal(e.dir, ob.top, ob.bottom, e.obId, e.cisdId, setupScore);
+   g_trade.OnSignal(e.dir, ob.top, ob.bottom, e.obId, e.cisdId, setupScore,
+                    e.time, PeriodSeconds(g_cisdTF));
   }
 
 //+------------------------------------------------------------------+
