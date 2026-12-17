@@ -1,4 +1,4 @@
-; Prime SMC Phase 5 RR Forward Validation — BASELINE lane
+; Prime SMC Phase 5 RR Forward Validation — COMPARISON lane
 ; XAUUSD H1 Order Blocks -> M5 CISD. DEMO account only; two-terminal paired test.
 ; Fixed 0.01 lots; candidate 1.25:1 RR. Only target RR differs.
 InpSwingMinATR=0.5
