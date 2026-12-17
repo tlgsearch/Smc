@@ -60,6 +60,10 @@ $requiredOverrides = [ordered]@{
   InpShowControlPanel = "false"
   InpApplyTheme = "false"
   InpEntryAlert = "false"
+  InpConfidenceLog = "true"
+  InpConfidenceFile = "SMC_Confidence_v2.csv"
+  InpResultFile = "SMC_Results_v3.csv"
+  InpConfidenceMinScoreEnabled = "false"
 }
 foreach ($key in $requiredOverrides.Keys) { $inputValues[$key] = $requiredOverrides[$key] }
 foreach ($key in @("InpTimeframePair","InpEnableTrading","InpLots","InpRiskPercentMode","InpRunSelfTest","InpCapitalGuards","InpGuardDailyLoss","InpGuardWeeklyLoss","InpGuardMaxConsec","InpGuardEquityStop","InpGuardSpreadPctOfR")) {
@@ -68,6 +72,37 @@ foreach ($key in @("InpTimeframePair","InpEnableTrading","InpLots","InpRiskPerce
 
 $reports = Join-Path $repo "build/mt5/reports"
 New-Item -ItemType Directory -Force -Path $reports | Out-Null
+$commonFiles = Join-Path $env:APPDATA "MetaQuotes/Terminal/Common/Files"
+New-Item -ItemType Directory -Force -Path $commonFiles | Out-Null
+$phase4ResultJournal = Join-Path $commonFiles "SMC_Results_v3.csv"
+$phase4ConfidenceJournal = Join-Path $commonFiles "SMC_Confidence_v2.csv"
+$phase4Analyzer = Join-Path $repo "research/phase4_confidence_analysis.py"
+if (-not (Test-Path $phase4Analyzer)) { throw "Phase 4 confidence analyser not found: $phase4Analyzer" }
+
+function Clear-Phase4Journals {
+  foreach ($file in @($phase4ResultJournal, $phase4ConfidenceJournal)) {
+    if (Test-Path $file) { Remove-Item -Path $file -Force }
+  }
+}
+
+function Export-Phase4Report {
+  param([string]$Label, [string]$DirectoryName)
+  if (-not (Test-Path $phase4ResultJournal) -or (Get-Item $phase4ResultJournal).Length -le 0) {
+    throw "$Label did not produce a non-empty $([IO.Path]::GetFileName($phase4ResultJournal)) trade journal."
+  }
+  $destination = Join-Path $reports $DirectoryName
+  New-Item -ItemType Directory -Force -Path $destination | Out-Null
+  $journalCopy = Join-Path $destination "SMC_Results_v3.csv"
+  Copy-Item $phase4ResultJournal $journalCopy -Force
+  $output = Join-Path $destination "analysis"
+  & python $phase4Analyzer $journalCopy --output-dir $output
+  if ($LASTEXITCODE -ne 0) { throw "Phase 4 confidence analysis failed for $Label (exit $LASTEXITCODE)." }
+  if (-not (Test-Path (Join-Path $output "phase4-confidence-summary.md"))) {
+    throw "Phase 4 confidence report was not created for $Label."
+  }
+  Write-Host "PASS: Phase 4 confidence analysis produced $Label report at $output."
+}
+
 $reportBase = Join-Path $reports "xauusd-gold-swing4-backtest"
 $ini = Join-Path $reports "xauusd-gold-swing4-backtest.ini"
 
@@ -182,8 +217,10 @@ function Assert-TradeEvidence {
 
 # PASS 1: broad available XAUUSD historical interval. Earlier portions can be
 # modelled with generated ticks where the broker has no real tick history.
+Clear-Phase4Journals
 Write-Host "Starting full-period historical Strategy Tester: $symbol H1, $fromDate through $toDate."
 Write-Host "Gold Swing 4 preset; fixed 0.01 lots; 1:1 target; capital protection enabled."
+Write-Host "Phase 4 score-floor gate OFF; score, BUY/SELL, session, volatility and trend context will be journalled."
 Write-Host "All trading is simulated inside Strategy Tester; no broker order is sent."
 $started = Get-Date
 $process = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -Wait -PassThru
@@ -198,6 +235,7 @@ if ($combined -notmatch '\[SMC-GUARD\]\s+capital protection ON') { throw "Full-p
 
 Write-Host "Full-period XAUUSD summary: profit=$($fullStats.Profit) trades=$($fullStats.Trades) winrate=$($fullStats.WinRate)% PF=$($fullStats.ProfitFactor) equityDD=$($fullStats.Drawdown) ($($fullStats.DrawdownPct)%)."
 Write-Host "Unique confirmed entries=$($fullEvidence.Entries); entries with SL+TP=$($fullEvidence.WithSLTP); 0.01-lot sizing confirmations=$($fullEvidence.FixedLot)."
+Export-Phase4Report -Label "full-period XAUUSD" -DirectoryName "phase4-confidence-full-period"
 
 # Identify the broker's actual tick-history dates from MT5's tester journal.
 $tickPattern = 'Ticks\s+' + [regex]::Escape($symbol) + ':\s+history ticks synchronized from (\d{4}\.\d{2}\.\d{2}) to (\d{4}\.\d{2}\.\d{2})'
@@ -231,6 +269,7 @@ foreach ($root in $logRoots) {
   }
 }
 
+Clear-Phase4Journals
 Write-Host "Starting XAUUSD real-tick-window test: $symbol H1, $($tickFrom.ToString('yyyy.MM.dd')) through $($tickTo.ToString('yyyy.MM.dd'))."
 $strictStarted = Get-Date
 $strictProcess = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$strictIni") -Wait -PassThru
@@ -275,4 +314,5 @@ Write-Host "Full-period XAUUSD result may include generated ticks before this wi
 Write-Host "Real-tick-window coverage: $([math]::Round($realTickCoveragePct, 3))% ($missingTickMinutes missing minutes out of $totalTickMinutes minute bars; MT5 generated ticks for those gaps)."
 Write-Host "Real-tick-window XAUUSD summary: profit=$($strictStats.Profit) trades=$($strictStats.Trades) winrate=$($strictStats.WinRate)% PF=$($strictStats.ProfitFactor) equityDD=$($strictStats.Drawdown) ($($strictStats.DrawdownPct)%)."
 Write-Host "Real-tick-window unique confirmed entries=$($strictEvidence.Entries); entries with SL+TP=$($strictEvidence.WithSLTP); 0.01-lot sizing confirmations=$($strictEvidence.FixedLot)."
-Write-Host "PASS: full-period and at-least-99%-real-tick-window XAUUSD historical simulations passed execution evidence checks. These are simulations, not proof of future profitability."
+Export-Phase4Report -Label "real-tick-window XAUUSD" -DirectoryName "phase4-confidence-real-tick-window"
+Write-Host "PASS: full-period and at-least-99%-real-tick-window XAUUSD historical simulations and Phase 4 confidence reports completed. These are simulations, not proof of future profitability."
