@@ -601,8 +601,10 @@ int CSMCPanel::LayoutBody(void)
    cy += 16;
    Btn("risk_reset_day", x + pad, cy, half, SMC_PNL_ROW, "Reset Daily Lock", SMC_PNL_OFF, SMC_PNL_TEXT);
    Btn("risk_reset_week", col2, cy, half, SMC_PNL_ROW, "Reset Weekly Lock", SMC_PNL_OFF, SMC_PNL_TEXT);
+   cy += SMC_PNL_ROW + 4;
+   Btn("risk_reset_equity", x + pad, cy, w - 2 * pad, SMC_PNL_ROW, "Reset Equity High-Water Halt", SMC_PNL_OFF, SMC_PNL_TEXT);
    cy += SMC_PNL_ROW + 2;
-   Text("risk_reset_note", x + pad, cy, "Confirmed reset rebases selected limit to current equity.", SMC_PNL_MUTED, 7);
+   Text("risk_reset_note", x + pad, cy, "Every reset requires confirmation and rebases only its selected protection.", SMC_PNL_MUTED, 7);
    cy += 16;
 
    return cy;

@@ -201,6 +201,7 @@ private:
       GlobalVariableSet(PositionStateKey(m_openPosId,"VOL"),m_openVolume);
       GlobalVariableSet(PositionStateKey(m_openPosId,"TIME"),(double)m_openTime);
       GlobalVariableSet(PositionStateKey(m_openPosId,"PART"),m_partialDone ? 1.0 : 0.0);
+      GlobalVariablesFlush();
      }
 
    void DeletePositionState(const long identifier) const
@@ -214,6 +215,7 @@ private:
          if(GlobalVariableCheck(key))
             GlobalVariableDel(key);
         }
+      GlobalVariablesFlush();
      }
 
    bool PartialCloseVolume(const double total,const double percent,
@@ -1584,6 +1586,9 @@ public:
       bool ok=IsMarketClosedRetcode(TRADE_RETCODE_MARKET_CLOSED) &&
               !IsMarketClosedRetcode(TRADE_RETCODE_DONE) &&
               !IsMarketClosedRetcode(TRADE_RETCODE_REQUOTE) &&
+              !IsMarketClosedRetcode(TRADE_RETCODE_PRICE_CHANGED) &&
+              !IsMarketClosedRetcode(TRADE_RETCODE_CONNECTION) &&
+              !IsMarketClosedRetcode(TRADE_RETCODE_TIMEOUT) &&
               DeferredWindowOpen((datetime)1000,(datetime)1299,300) &&
               !DeferredWindowOpen((datetime)1000,(datetime)1300,300) &&
               !DeferredWindowOpen((datetime)1000,(datetime)999,300);

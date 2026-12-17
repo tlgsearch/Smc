@@ -109,6 +109,34 @@ def main() -> None:
     print("PASS: six independent Phase 2 entry filters are implemented, self-tested and OFF by default")
 
     trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
+    guard_source = (ROOT / "SMC_OB_Guards.mqh").read_text(encoding="utf-8", errors="replace")
+    panel_source = (ROOT / "SMC_OB_Panel.mqh").read_text(encoding="utf-8", errors="replace")
+    demo_requirements = (
+        "InpRequireDemoAccount = true",
+        "SMC_LogDemoPreflight(tester)",
+        "ACCOUNT_TRADE_MODE_DEMO",
+        "SYMBOL_TRADE_STOPS_LEVEL",
+        "SYMBOL_TRADE_FREEZE_LEVEL",
+        "g_executionSafetyAllowed",
+        "InpEnableTrading && g_executionSafetyAllowed",
+        "g_trade.SetEnabled(p.tradeEnabled && g_executionSafetyAllowed)",
+        "g_guard.RunSelfTests()",
+        "g_guard.ClearHalt()",
+        "risk_reset_equity",
+    )
+    for required in demo_requirements:
+        if required not in source:
+            fail(f"Phase 5 demo-only execution preflight is incomplete: {required}")
+    if "risk_reset_equity" not in panel_source:
+        fail("Phase 5 manual equity reset control is missing from the risk panel")
+    if "GlobalVariablesFlush()" not in guard_source or "GlobalVariablesFlush()" not in trade_source:
+        fail("Phase 5 persisted risk and open-position state must be flushed to terminal storage")
+    for required in ("LossLimitBreached", "NextConsecutiveLossCount", "ConsecutiveLockActive",
+                     "RunSelfTests", "2.0", "4.0"):
+        if required not in guard_source:
+            fail(f"Phase 5 deterministic capital-guard coverage missing: {required}")
+    print("PASS: Phase 5 demo-only execution gate, broker preflight, durable state and risk guard tests are wired")
+
     retry_requirements = (
         "TRADE_RETCODE_MARKET_CLOSED",
         "m_deferredNextAttempt=now+30",
@@ -247,6 +275,52 @@ def main() -> None:
         if any(values.get(key) != "false" for key in extra_keys):
             fail(f"{filename} must leave entry-distance, volatility and second-timeframe filters OFF")
     print("PASS: Phase 2 A-D presets isolate one filter at a time; E is not preselected")
+
+    # Phase 5 paired demo presets differ only by target RR and lane-isolation metadata.
+    phase5_dir = ROOT / "presets" / "Phase5"
+    phase5_files = {
+        "RR_Forward_Baseline_1R.set": {"InpTargetRR": "1.0", "InpMagic": "2026121705"},
+        "RR_Forward_Comparison_125R.set": {"InpTargetRR": "1.25", "InpMagic": "2026121706"},
+    }
+    phase5_values = {}
+    for filename, expected_values in phase5_files.items():
+        path = phase5_dir / filename
+        if not path.is_file():
+            fail(f"Phase 5 forward preset missing: {path.relative_to(ROOT)}")
+        values = {}
+        for raw in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            line = raw.strip()
+            if line and not line.startswith((";", "#")) and "=" in line:
+                key, value = (part.strip() for part in line.split("=", 1))
+                values[key] = value
+        for key, expected_value in expected_values.items():
+            if values.get(key) != expected_value:
+                fail(f"{filename} expected {key}={expected_value}")
+        for key, expected_value in {
+            "InpRequireDemoAccount": "true", "InpEnableTrading": "true", "InpLots": "0.01",
+            "InpRiskPercentMode": "false", "InpCapitalGuards": "true",
+            "InpGuardDailyLoss": "2.0", "InpGuardWeeklyLoss": "4.0",
+            "InpGuardMaxConsec": "5", "InpGuardEquityStop": "12.0",
+        }.items():
+            if values.get(key) != expected_value:
+                fail(f"{filename} expected shared demo/risk setting {key}={expected_value}")
+        for key in ("InpEntryRequireLiquiditySweep", "InpEntryRequireStrongCISD",
+                    "InpEntryRequireFreshOB", "InpEntryDistanceFilter",
+                    "InpEntryVolatilityFilter", "InpEntrySecondTF"):
+            if values.get(key) != "false":
+                fail(f"{filename} must leave strategy filter {key} OFF for isolated RR comparison")
+        phase5_values[filename] = values
+    phase5_diff = {key for key in phase5_values["RR_Forward_Baseline_1R.set"]
+                   if phase5_values["RR_Forward_Baseline_1R.set"][key] !=
+                   phase5_values["RR_Forward_Comparison_125R.set"][key]}
+    expected_diff = {"InpMagic", "InpTargetRR", "InpConfidenceFile", "InpResultFile", "InpConfigProfile"}
+    if phase5_diff != expected_diff:
+        fail(f"Phase 5 paired presets differ beyond allowed lane isolation fields: {sorted(phase5_diff)}")
+    rr_report_tool = ROOT / "research" / "forward-validation" / "compare_rr_forward.py"
+    rr_report_tests = ROOT / "ci" / "test_phase5_forward_configs.py"
+    if not rr_report_tool.is_file() or not rr_report_tests.is_file():
+        fail("Phase 5 forward comparison tool or tests are missing")
+    print("PASS: Phase 5 1:1/1.25:1 demo presets have matched risk, distinct magic/journals and isolated RR setting")
 
     # Stronger-CISD calibration must distinguish missing event metadata from a
     # genuine one-candle series rejection and must be evaluated on a disjoint holdout.

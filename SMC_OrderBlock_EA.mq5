@@ -123,6 +123,7 @@ input bool                       InpTrendFilter        = true;                  
 input int                        InpTrendBars          = 20;                    // Trend filter: OB candles measured
 input double                     InpTrendATRMult       = 2.5;                   // Trend filter: displacement needed, in ATR
 input bool                       InpEnableTrading      = true;                 // Execute trades (panel default)
+input bool                       InpRequireDemoAccount = true;                  // Refuse order execution outside a DEMO account (Strategy Tester exempt)
 input double                     InpLots               = 0.01;                  // Lot size, when risk sizing is off (panel default)
 input bool                       InpRiskPercentMode    = false;                 // Size from equity risk instead of fixed lots (panel default)
 input double                     InpRiskPercent        = 0.50;                  // Percent of equity risked per trade (panel default)
@@ -265,6 +266,7 @@ MqlRates g_connRates[];
 //--- last detector state the connection was synchronised with (see ProcessConnection)
 datetime g_syncTime  = 0;
 int      g_syncStd   = -1;
+bool     g_executionSafetyAllowed = true;
 bool     g_draw           = true;
 bool     g_usePanel       = false;
 bool     g_persistPanel   = false;
@@ -329,7 +331,7 @@ void PanelDefaults(SSMCPanelState &p)
    p.mitStopsCISD     = InpConnMitigationStops;
    p.trendFilter      = InpTrendFilter;
    p.trendGate        = InpTrendATRMult;
-   p.tradeEnabled     = InpEnableTrading;
+   p.tradeEnabled     = InpEnableTrading && g_executionSafetyAllowed;
    p.lots             = InpLots;
    p.oppExit          = InpOppositeBlockExit;
    p.targetRR         = InpTargetRR;
@@ -570,12 +572,66 @@ bool ValidateInputs(void)
   }
 
 //+------------------------------------------------------------------+
+void SMC_LogDemoPreflight(const bool tester)
+  {
+   long accountMode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   string modeText=(accountMode==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" :
+                    accountMode==ACCOUNT_TRADE_MODE_REAL ? "REAL" :
+                    accountMode==ACCOUNT_TRADE_MODE_CONTEST ? "CONTEST" : "UNKNOWN");
+   double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+   double tickSize=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+   double tickValue=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE);
+   double minLots=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+   double maxLots=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
+   double lotStep=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   long digits=SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+   long stopLevel=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL);
+   long freezeLevel=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_FREEZE_LEVEL);
+   long tradeMode=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_MODE);
+   long filling=SymbolInfoInteger(_Symbol,SYMBOL_FILLING_MODE);
+   MqlTick tick;
+   double spreadPoints=0.0;
+   if(point>0.0 && SymbolInfoTick(_Symbol,tick) && tick.ask>0.0 && tick.bid>0.0)
+      spreadPoints=(tick.ask-tick.bid)/point;
+
+   bool metadataValid=(point>0.0 && tickSize>0.0 &&
+                       minLots>0.0 && maxLots>=minLots && lotStep>0.0);
+   bool fixedLotValid=true;
+   if(!InpRiskPercentMode && metadataValid)
+     {
+      double steps=(InpLots-minLots)/lotStep;
+      fixedLotValid=(InpLots>=minLots-1e-9 && InpLots<=maxLots+1e-9 &&
+                     MathAbs(steps-MathRound(steps))<1e-7);
+     }
+   g_executionSafetyAllowed=metadataValid && fixedLotValid &&
+                            (tester || (InpRequireDemoAccount && accountMode==ACCOUNT_TRADE_MODE_DEMO));
+
+   PrintFormat("[SMC-PREFLIGHT] mode=%s tester=%s server=%s currency=%s leverage=1:%d equity=%.2f",
+               modeText,tester ? "true" : "false",AccountInfoString(ACCOUNT_SERVER),
+               AccountInfoString(ACCOUNT_CURRENCY),(int)AccountInfoInteger(ACCOUNT_LEVERAGE),
+               AccountInfoDouble(ACCOUNT_EQUITY));
+   PrintFormat("[SMC-PREFLIGHT] symbol=%s digits=%d point=%s tick_size=%s tick_value=%.8f volume_min=%.4f volume_max=%.4f volume_step=%.4f requested_lots=%.4f fixed_lot_valid=%s stop_level=%d freeze_level=%d trade_mode=%d filling_mode=%d spread_points=%.1f",
+               _Symbol,(int)digits,DoubleToString(point,(int)digits),DoubleToString(tickSize,(int)digits),tickValue,
+               minLots,maxLots,lotStep,InpLots,fixedLotValid ? "true" : "false",
+               (int)stopLevel,(int)freezeLevel,(int)tradeMode,(int)filling,spreadPoints);
+
+   if(InpEnableTrading && !g_executionSafetyAllowed)
+     {
+      if(!tester && (!InpRequireDemoAccount || accountMode!=ACCOUNT_TRADE_MODE_DEMO))
+         Print("[SMC-SAFETY] order execution BLOCKED: DEMO-account requirement is mandatory; signals and diagnostics remain available");
+      else
+         Print("[SMC-SAFETY] order execution BLOCKED: broker symbol/volume metadata is invalid or configured fixed lots do not match broker volume rules");
+     }
+  }
+
+//+------------------------------------------------------------------+
 int OnInit(void)
   {
    if(!ValidateInputs() || !ValidateCISDInputs())
       return INIT_PARAMETERS_INCORRECT;
 
    bool tester = (bool)MQLInfoInteger(MQL_TESTER);
+   SMC_LogDemoPreflight(tester);
    g_draw = !(tester && !MQLInfoInteger(MQL_VISUAL_MODE));
    g_usePanel = g_draw && InpShowControlPanel;
    g_persistPanel = g_usePanel && !tester;
@@ -630,7 +686,7 @@ int OnInit(void)
    BuildVisualSettings(v);
    g_visual.Init(v, 0);
    g_visual.Cleanup();
-   g_trade.Init(InpEnableTrading, InpLots, InpMagic, InpSlippage,
+   g_trade.Init(InpEnableTrading && g_executionSafetyAllowed, InpLots, InpMagic, InpSlippage,
                 InpTargetRR, InpBreakEven, InpBreakEvenPoints, InpRideTrend, InpEntryAlert,
                 InpRiskPercentMode, InpRiskPercent);
    //--- The tester keeps GlobalVariables between runs, so a halt from the previous
@@ -654,8 +710,8 @@ int OnInit(void)
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
       if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest() ||
-         !g_trade.RunManagementSelfTests() || !SMC_RunEntryFilterSelfTests() ||
-         !SMC_RunConfidenceSelfTests())
+         !g_trade.RunManagementSelfTests() || !g_guard.RunSelfTests() ||
+         !SMC_RunEntryFilterSelfTests() || !SMC_RunConfidenceSelfTests())
          return INIT_FAILED;
      }
 
@@ -806,22 +862,26 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(id != CHARTEVENT_OBJECT_CLICK || StringFind(sparam, SMC_PANEL_PREFIX) != 0)
       return;
 
-   // Daily and weekly locks have independent, explicit, confirmed reset actions.
-   // The high-water equity halt is deliberately excluded from this control.
+   // Every risk reset is separate, explicitly confirmed and rebases only its own lock.
    if(sparam == SMC_PANEL_PREFIX + "risk_reset_day" ||
-      sparam == SMC_PANEL_PREFIX + "risk_reset_week")
+      sparam == SMC_PANEL_PREFIX + "risk_reset_week" ||
+      sparam == SMC_PANEL_PREFIX + "risk_reset_equity")
      {
       ObjectSetInteger(0,sparam,OBJPROP_STATE,false);
       bool daily=(sparam == SMC_PANEL_PREFIX + "risk_reset_day");
-      string period=daily ? "DAILY" : "WEEKLY";
+      bool weekly=(sparam == SMC_PANEL_PREFIX + "risk_reset_week");
+      string period=daily ? "DAILY" : weekly ? "WEEKLY" : "EQUITY HIGH-WATER";
       double equity=AccountInfoDouble(ACCOUNT_EQUITY);
-      int answer=MessageBox(StringFormat("Confirm MANUAL %s LOSS-LOCK RESET?\\n\\nThe selected baseline will be reset to current equity: %.2f.\\nThe configured loss percentage remains unchanged.\\nThe 12%% high-water stop is NOT reset.",period,equity),
-                            "SMC Risk Protection Confirmation",MB_YESNO|MB_ICONWARNING);
+      string prompt=(daily || weekly)
+                    ? StringFormat("Confirm MANUAL %s LOSS-LOCK RESET?\\n\\nThe selected baseline will be reset to current equity: %.2f.\\nThe configured loss percentage remains unchanged.\\nThe independent 12%% high-water stop is unchanged.",period,equity)
+                    : StringFormat("Confirm MANUAL EQUITY HIGH-WATER HALT RESET?\\n\\nThe peak-equity reference will be reset to current equity: %.2f.\\nDaily and weekly loss locks are NOT reset.\\nOnly proceed after reviewing the account and reason for the halt.",equity);
+      int answer=MessageBox(prompt,"SMC Risk Protection Confirmation",MB_YESNO|MB_ICONWARNING);
       if(answer==IDYES)
         {
-         bool ok=daily ? g_guard.ResetDailyLossLock() : g_guard.ResetWeeklyLossLock();
-         g_panel.SetStatus(ok ? StringFormat("%s lock manually reset at equity %.2f",period,equity) :
-                                StringFormat("%s reset refused; protection/high-water halt may be active",period));
+         bool ok=daily ? g_guard.ResetDailyLossLock() :
+                 weekly ? g_guard.ResetWeeklyLossLock() : g_guard.ClearHalt();
+         g_panel.SetStatus(ok ? StringFormat("%s protection manually reset at equity %.2f",period,equity) :
+                                StringFormat("%s reset refused; check guard state and account equity",period));
          UpdatePanelStatus();
          ChartRedraw();
         }
@@ -1043,7 +1103,7 @@ void ApplyTradeSettings(void)
   {
    SSMCPanelState p;
    g_panel.GetState(p);
-   g_trade.SetEnabled(p.tradeEnabled);
+   g_trade.SetEnabled(p.tradeEnabled && g_executionSafetyAllowed);
    g_trade.SetLots(p.lots);
    g_trade.SetOppositeExit(p.oppExit);
    g_trade.SetTargetRR(p.targetRR);
@@ -2062,6 +2122,7 @@ string BuildInputSnapshot(void)
    s += "input.DispCandleATRMult=" + DoubleToString(InpDispCandleATRMult, 2) + "\r\n";
    s += "input.DispMinBodyPct=" + DoubleToString(InpDispMinBodyPct, 1) + "\r\n";
    s += "input.DispMinRelStrength=" + DoubleToString(InpDispMinRelStrength, 2) + "\r\n";
+    s += "input.RequireDemoAccount=" + IntegerToString(InpRequireDemoAccount ? 1 : 0) + "\r\n";
    s += "input.RejectLegViolation=" + IntegerToString(InpRejectLegViolation ? 1 : 0) + "\r\n";
    s += "input.EnableBull=" + IntegerToString(InpEnableBull ? 1 : 0) + "\r\n";
    s += "input.EnableBear=" + IntegerToString(InpEnableBear ? 1 : 0) + "\r\n";
