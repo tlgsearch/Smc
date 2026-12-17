@@ -28,7 +28,7 @@ jobs:
     # The demo credentials are stored as environment-scoped secrets in this repo.
     environment: SMC_MT5_DEMO_LOGIN
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 150
     env:
       SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
       SMC_MT5_DEMO_PASSWORD: ${{ secrets.SMC_MT5_DEMO_PASSWORD }}
@@ -81,12 +81,14 @@ jobs:
         run: ./scripts/windows-ci/Run-SelfTests.ps1
 
       - name: Run Phase 3 historical management comparison
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        # Run the complete comparison before merge so the PR carries all requested metrics.
+        # A post-merge rerun is opt-in via the workflow_dispatch entry point.
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: ./scripts/windows-ci/Run-Phase3-Trade-Management.ps1
 
       - name: Upload Phase 3 reports and tester journals
-        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
           name: smc-phase3-trade-management
