@@ -74,6 +74,7 @@ private:
    double            m_pendingScore;
    int               m_pendingDir;
    double            m_pendingStop;
+   double            m_pendingTarget;
    long              m_pendingCisdId;
    double            m_pendingATR;
    double            m_pendingSpreadPoints;
@@ -498,6 +499,7 @@ private:
       double fill=m_trade.ResultPrice();
       double volume=m_trade.ResultVolume();
       double actual=0.0;
+      double currentPrice=SymbolInfoDouble(_Symbol,SYMBOL_BID);
       m_openInitialSL=stop;
       m_openInitialTP=target;
       if(FindPosition(ticket,posDir,opened) && PositionSelectByTicket(ticket))
@@ -514,7 +516,7 @@ private:
             m_openRiskMoney=fallbackRisk;
          m_openTime=opened;
          m_openDir=posDir;
-         UpdateOpenExcursions(PositionGetDouble(POSITION_PRICE_CURRENT));
+         currentPrice=PositionGetDouble(POSITION_PRICE_CURRENT);
         }
       else
         {
@@ -524,7 +526,6 @@ private:
             m_openRiskMoney=fallbackRisk;
          m_openTime=TradeServerClock();
          m_openDir=dir;
-         UpdateOpenExcursions(SymbolInfoDouble(_Symbol,SYMBOL_BID));
         }
 
       m_openObId=obId;
@@ -546,7 +547,7 @@ private:
       MqlDateTime openedParts;
       TimeToStruct(m_openTime,openedParts);
       m_openServerHour=openedParts.hour;
-      UpdateOpenExcursions(SymbolInfoDouble(_Symbol,SYMBOL_BID));
+      UpdateOpenExcursions(currentPrice);
      }
 
 public:
@@ -564,7 +565,7 @@ public:
                         m_closeReasonOverride(""),m_closeReasonPositionId(0),
                         m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
                         m_pendingOrder(0),m_pendingObId(0),m_pendingScore(0.0),
-                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0),m_pendingCisdId(0),
+                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0),m_pendingTarget(0.0),m_pendingCisdId(0),
                         m_pendingATR(0.0),m_pendingSpreadPoints(0.0),
                         m_orderAttempted(false),m_deferredEntry(false),m_deferredAttempts(0),
                         m_deferredDir(SMC_DIR_BULL),m_deferredTop(0.0),m_deferredBottom(0.0),
@@ -603,6 +604,7 @@ public:
       m_pendingObId=0;
       m_pendingScore=0.0;
       m_pendingStop=0.0;
+      m_pendingTarget=0.0;
       m_pendingCisdId=0;
       m_pendingATR=0.0;
       m_pendingSpreadPoints=0.0;
@@ -783,6 +785,7 @@ public:
             m_openATR=m_pendingATR;
             m_openSpreadPoints=m_pendingSpreadPoints;
             m_openInitialSL=(m_pendingStop>0.0 ? m_pendingStop : sl);
+            m_openInitialTP=m_pendingTarget;
             m_openRiskPrice=MathAbs(entry-m_openInitialSL);
             m_openMetadataStatus="pending_order_reconciled";
            }
@@ -985,6 +988,7 @@ public:
          m_pendingScore=score;
          m_pendingDir=dir;
          m_pendingStop=sl;
+         m_pendingTarget=tp;
          m_pendingCisdId=cisdId;
          m_pendingATR=atr;
          m_pendingSpreadPoints=spreadPoints;
@@ -1220,7 +1224,23 @@ public:
             m_openPosId=positionId;
             m_openTime=openTime;
             m_openObId=m_pendingObId;
+            m_openCisdId=m_pendingCisdId;
             m_openScore=m_pendingScore;
+            m_openDir=m_pendingDir;
+            m_openEntryPrice=weightedPrice/totalVolume;
+            m_openVolume=totalVolume;
+            m_openInitialSL=m_pendingStop;
+            m_openInitialTP=m_pendingTarget;
+            m_openRiskPrice=MathAbs(m_openEntryPrice-m_openInitialSL);
+            m_openATR=m_pendingATR;
+            m_openSpreadPoints=m_pendingSpreadPoints;
+            m_openConfidence=m_pendingConfidence;
+            m_openMetadataStatus="pending_order_reconciled_no_live_sample";
+            m_openMAEPrice=0.0;
+            m_openMFEPrice=0.0;
+            MqlDateTime pendingOpenedParts;
+            TimeToStruct(openTime,pendingOpenedParts);
+            m_openServerHour=pendingOpenedParts.hour;
             double risk=0.0;
             if(LossAtStop(m_pendingDir,totalVolume,weightedPrice/totalVolume,m_pendingStop,risk))
                m_openRiskMoney=risk;
@@ -1245,6 +1265,7 @@ public:
             m_pendingObId=0;
             m_pendingScore=0.0;
             m_pendingStop=0.0;
+            m_pendingTarget=0.0;
             m_pendingCisdId=0;
             m_pendingATR=0.0;
             m_pendingSpreadPoints=0.0;
@@ -1262,6 +1283,7 @@ public:
       m_pendingObId=0;
       m_pendingScore=0.0;
       m_pendingStop=0.0;
+      m_pendingTarget=0.0;
      }
 
    void RecordClosedTrade(void)
