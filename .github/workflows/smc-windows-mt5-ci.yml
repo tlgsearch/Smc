@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       run_gold_backtest:
-        description: Run the XAUUSD historical trading test in Strategy Tester
+        description: Run full-period plus strict available-real-tick XAUUSD Strategy Tester checks
         required: true
         default: false
         type: boolean
