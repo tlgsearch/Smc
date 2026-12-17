@@ -97,6 +97,27 @@ class Phase4ConfidenceAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             analysis.normalize_row(raw, 3)
 
+    def test_recovered_trade_without_confidence_is_not_bucketed_as_zero(self):
+        raw = {
+            "open_time": "2026.01.01 00:00:00",
+            "close_time": "2026.01.01 01:00:00",
+            "direction": "BUY",
+            "confidence_score": "0.0",
+            "server_session_bucket": "server_08_15",
+            "realised_r": "1.0",
+            "net_profit": "10.0",
+            "market_trend": "neutral_or_unfiltered",
+            "atr_ratio": "",
+            "volatility_band": "unavailable",
+            "metadata_status": "recovered_incomplete",
+        }
+        row = analysis.normalize_row(raw, 2)
+        self.assertIsNone(row["score"])
+        self.assertEqual(analysis.score_bucket(row["score"]), "unavailable")
+        sweep = analysis.threshold_sweep([row], thresholds=(0, 60))
+        self.assertEqual(next(x for x in sweep if x["threshold"] == 0 and x["sample"] == "all")["trades"], 1)
+        self.assertEqual(next(x for x in sweep if x["threshold"] == 60 and x["sample"] == "all")["trades"], 0)
+
     def test_report_contains_all_required_context_views(self):
         rows = [
             sample(0, 64.4, 1.0, "BUY", "server_08_15", "bullish", 0.7, "low"),
