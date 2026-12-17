@@ -36,6 +36,11 @@ on:
         required: true
         default: false
         type: boolean
+      run_phase6_connection_diagnostics:
+        description: Run four one-factor H1 OB to M5 CISD Strategy Tester diagnostics
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -50,7 +55,7 @@ jobs:
     name: Install MT5 and compile EA
     environment: SMC_MT5_DEMO_LOGIN
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - name: Verify publication credential
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -165,6 +170,16 @@ jobs:
           SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
           SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: ./scripts/windows-ci/Run-Phase2-CISD-OOS.ps1
+
+      - name: Run Phase 6 connection-gate diagnostic comparison
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase6_connection_diagnostics) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase6-connection-diagnostics]')) }}
+        shell: pwsh
+        env:
+          SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
+          SMC_MT5_DEMO_PASSWORD: ${{ secrets.SMC_MT5_DEMO_PASSWORD }}
+          SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
+          SMC_GOLD_TEST_SYMBOL: XAUUSD
+        run: ./scripts/windows-ci/Run-Phase6-Connection-Diagnostics.ps1
 
       - name: Stage compiled EA binary for repository publication
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
