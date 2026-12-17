@@ -67,7 +67,12 @@ InpConnMitigationStops=false
 "@ | Set-Content -Path $ini -Encoding ASCII
 
 Write-Host "Running MT5 Strategy Tester with trading disabled and OB/CISD/connection self-tests enabled."
-$p = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -Wait -PassThru
+$p = Start-Process -FilePath $terminal -ArgumentList @("/portable", "/config:$ini") -PassThru
+if (-not $p.WaitForExit(600000)) {
+  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+  throw "MT5 deterministic self-test did not finish within 10 minutes."
+}
+$p.Refresh()
 
 # MT5 stores tester agent logs separately from the terminal's portable data tree.
 $logRoots = @(
