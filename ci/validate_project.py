@@ -10,6 +10,7 @@ REQUIRED = [
     EA,
     ROOT / "SMC_OB_SelfTest.mqh",
     ROOT / "SMC_OB_TradeHooks.mqh",
+    ROOT / "SMC_OB_EntryFilters.mqh",
     ROOT / "SMC_CISD_SelfTest.mqh",
     ROOT / "SMC_Connect_SelfTest.mqh",
     ROOT / "SMC_OB_PanelTest.mqh",
@@ -72,6 +73,40 @@ def main() -> None:
     if "InpRunSelfTest" not in source:
         fail("EA self-test switch InpRunSelfTest is missing")
     print("PASS: core deterministic self-test suites are wired into the EA")
+
+    entry_filter_source = (ROOT / "SMC_OB_EntryFilters.mqh").read_text(encoding="utf-8", errors="replace")
+    phase2_requirements = (
+        "SMC_EntryFiltersPass",
+        "SMC_RunEntryFilterSelfTests",
+        "SMC_GetClosedATRRatio",
+        "SMC_EntrySecondTFDirection",
+        "liquidity sweep missing",
+        "strong-confirmation requirement",
+        "fresh and tradable",
+        "ATR volatility ratio unavailable",
+    )
+    missing_phase2 = [item for item in phase2_requirements if item not in entry_filter_source]
+    if missing_phase2:
+        fail("Phase 2 entry filter implementation is incomplete: " + ", ".join(missing_phase2))
+    if "SMC_RunEntryFilterSelfTests()" not in source:
+        fail("Phase 2 entry-filter self-tests are not wired into EA startup")
+    call_match = re.search(r"SMC_EntryFiltersPass\(ob,e,setupCISD,PeriodSeconds\(g_obTF\),PeriodSeconds\(g_cisdTF\),([\s\S]*?)\);", source)
+    if not call_match or not call_match.group(1).lstrip().startswith("entryReferencePrice,"):
+        fail("Phase 2 entry-distance filter must use the same executable quote as order entry")
+    if "double entryPx = entryReferencePrice;" not in source:
+        fail("Phase 2 executable quote must be shared with confidence scoring")
+    phase2_toggles = (
+        "InpEntryRequireLiquiditySweep",
+        "InpEntryRequireStrongCISD",
+        "InpEntryRequireFreshOB",
+        "InpEntryDistanceFilter",
+        "InpEntryVolatilityFilter",
+        "InpEntrySecondTF",
+    )
+    for name in phase2_toggles:
+        if not re.search(rf"^\s*input\s+bool\s+{name}\s*=\s*false\s*;", source, re.MULTILINE):
+            fail(f"Phase 2 filter {name} must be an independently switchable OFF-by-default input")
+    print("PASS: six independent Phase 2 entry filters are implemented, self-tested and OFF by default")
 
     trade_source = (ROOT / "SMC_OB_TradeHooks.mqh").read_text(encoding="utf-8", errors="replace")
     retry_requirements = (
@@ -157,6 +192,33 @@ def main() -> None:
             seen.add(key)
         checked += 1
     print(f"PASS: {checked} MT5 presets contain valid, unique EA input names")
+
+    phase2_expected = {
+        "A_Baseline.set": (False, False, False),
+        "B_LiquiditySweep.set": (True, False, False),
+        "C_StrongerCISD.set": (False, True, False),
+        "D_FreshOB.set": (False, False, True),
+    }
+    sweep_key = "InpEntryRequireLiquiditySweep"
+    strong_key = "InpEntryRequireStrongCISD"
+    fresh_key = "InpEntryRequireFreshOB"
+    extra_keys = ("InpEntryDistanceFilter", "InpEntryVolatilityFilter", "InpEntrySecondTF")
+    for filename, expected in phase2_expected.items():
+        path = ROOT / "presets" / "Phase2" / filename
+        if not path.is_file():
+            fail(f"Phase 2 comparison preset missing: {path.relative_to(ROOT)}")
+        values = {}
+        for raw in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            line = raw.strip()
+            if line and not line.startswith((";", "#")) and "=" in line:
+                key, value = (part.strip() for part in line.split("=", 1))
+                values[key] = value.lower()
+        actual = tuple(values.get(key) == "true" for key in (sweep_key, strong_key, fresh_key))
+        if actual != expected:
+            fail(f"{filename} does not enable only its designated A-D experiment: {actual}")
+        if any(values.get(key) != "false" for key in extra_keys):
+            fail(f"{filename} must leave entry-distance, volatility and second-timeframe filters OFF")
+    print("PASS: Phase 2 A-D presets isolate one filter at a time; E is not preselected")
 
     print("NOTE: MetaEditor compilation and Strategy Tester execution require a Windows MT5 environment; this Linux CI job does not claim to perform either.")
     print("PASS: SMC repository validation completed")

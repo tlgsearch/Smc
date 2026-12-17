@@ -34,6 +34,7 @@
 #include "SMC_CISD_SelfTest.mqh"
 #include "SMC_Connect_Visual.mqh"
 #include "SMC_Connect_SelfTest.mqh"
+#include "SMC_OB_EntryFilters.mqh"
 #include "SMC_Config.mqh"
 #include "SMC_Theme.mqh"
 
@@ -131,6 +132,24 @@ input bool                       InpRideTrend          = false;                 
 input bool                       InpEntryAlert         = true;                  // Entry alert with entry / SL / TP, works with trading off (panel default)
 input bool                       InpConfidenceLog      = true;                  // Score every confirmed setup and log it (does not change any decision)
 input string                     InpConfidenceFile     = "SMC_Confidence.csv";   // Confidence log file, in the common Files folder
+
+//--- Phase 2: optional entry confirmations; all OFF preserves the existing strategy
+input group "=== Phase 2 Entry Confirmation Filters ==="
+input bool                       InpEntryRequireLiquiditySweep = false;     // Require a recorded liquidity sweep before the CISD
+input bool                       InpEntryRequireStrongCISD      = false;     // Require stronger CISD close extension and series size
+input double                     InpEntryCISDMinConfirmATR      = 0.10;      // Minimum CISD close beyond its level (x OB ATR)
+input int                        InpEntryCISDMinSeriesCandles   = 2;         // Minimum opposite-colour CISD series candles
+input bool                       InpEntryRequireFreshOB         = false;     // First retest only; reject old/mitigated/invalidated OBs
+input int                        InpEntryFreshOBMaxAgeBars      = 10;        // Maximum age since OB confirmation (OB timeframe bars)
+input bool                       InpEntryDistanceFilter         = false;     // Limit CISD confirmation close distance from OB
+input double                     InpEntryMaxDistanceATR         = 0.50;      // Maximum distance beyond proximal OB edge (x OB ATR)
+input bool                       InpEntryVolatilityFilter       = false;     // Require a normal ATR ratio on the CISD timeframe
+input double                     InpEntryATRMinRatio            = 0.50;      // Minimum current ATR / prior average ATR
+input double                     InpEntryATRMaxRatio            = 2.00;      // Maximum current ATR / prior average ATR
+input int                        InpEntryATRAvgBars             = 50;        // Closed CISD bars used for the average ATR
+input bool                       InpEntrySecondTF               = false;     // Require second-timeframe EMA direction agreement
+input ENUM_TIMEFRAMES             InpEntrySecondTFPeriod        = PERIOD_H4; // Second confirmation timeframe (must exceed CISD timeframe)
+input int                        InpEntrySecondTFEMAPeriod      = 50;        // EMA period on the second timeframe
 input string                     InpResultFile         = "SMC_Results_v2.csv";   // Detailed journal; preserves legacy SMC_Results.csv
 input bool                       InpBreakEven          = false;                 // Break even: move the stop to entry once in profit (panel default)
 input int                        InpBreakEvenPoints    = 4000;                   // Break even trigger: profit in points (panel default)
@@ -414,7 +433,7 @@ void BuildCISDSettings(SCISDSettings &s)
    g_panel.GetState(p);
    ZeroMemory(s);
    s.timeframe         = g_cisdTF;
-   s.useSweep          = p.cisdSweep;
+   s.useSweep          = (p.cisdSweep || InpEntryRequireLiquiditySweep);
    s.useConfirm        = p.cisdConfirm;
    s.useRetrace        = p.cisdRetrace;
    s.swingLength       = InpCISDSwingLength;
@@ -509,6 +528,14 @@ bool ValidateInputs(void)
    if(InpRiskPercentMode && (InpRiskPercent<=0.0 || InpRiskPercent>10.0)) err += "Risk percentage must be > 0 and <= 10. ";
    if(InpGuardDailyLoss<0.0 || InpGuardWeeklyLoss<0.0 || InpGuardEquityStop<0.0 || InpGuardSpreadPctOfR<0.0 || InpGuardVolSpike<0.0) err += "Capital protection thresholds must be >= 0. ";
    if(InpGuardMaxConsec<0 || InpGuardVolAvgBars<20)        err += "Consecutive-loss limit must be >= 0 and volatility average bars must be >= 20. ";
+    if(InpEntryCISDMinConfirmATR<0.0 || InpEntryCISDMinConfirmATR>5.0) err += "Phase 2 CISD confirmation ATR must be 0..5. ";
+    if(InpEntryCISDMinSeriesCandles<1 || InpEntryCISDMinSeriesCandles>20) err += "Phase 2 CISD minimum series candles must be 1..20. ";
+    if(InpEntryFreshOBMaxAgeBars<1 || InpEntryFreshOBMaxAgeBars>1000) err += "Phase 2 fresh OB age must be 1..1000 bars. ";
+    if(InpEntryMaxDistanceATR<0.0 || InpEntryMaxDistanceATR>10.0) err += "Phase 2 maximum OB distance must be 0..10 ATR. ";
+    if(InpEntryATRMinRatio<=0.0 || InpEntryATRMaxRatio<=InpEntryATRMinRatio || InpEntryATRMaxRatio>10.0)
+       err += "Phase 2 ATR ratio bounds must satisfy 0 < minimum < maximum <= 10. ";
+    if(InpEntryATRAvgBars<20 || InpEntryATRAvgBars>500) err += "Phase 2 ATR average bars must be 20..500. ";
+    if(InpEntrySecondTFEMAPeriod<2 || InpEntrySecondTFEMAPeriod>500) err += "Phase 2 second-TF EMA period must be 2..500. ";
    if(err != "")
      {
       Print("[SMC-OB] Invalid inputs: ", err);
@@ -559,6 +586,12 @@ int OnInit(void)
    if(g_persistPanel)
       GlobalVariableSet(fpKey, fpNow);
    SyncTimeframesFromPanel();          // OB / CISD timeframes come from the panel state
+   if(InpEntrySecondTF && PeriodSeconds(InpEntrySecondTFPeriod)<=PeriodSeconds(g_cisdTF))
+     {
+      PrintFormat("[SMC-ENTRY] Second timeframe %s must be higher than CISD timeframe %s",
+                  SMC_TFText(InpEntrySecondTFPeriod),SMC_TFText(g_cisdTF));
+      return INIT_PARAMETERS_INCORRECT;
+     }
 
    SSMCSettings s;
    BuildSettings(s);
@@ -590,7 +623,8 @@ int OnInit(void)
       CSMCSelfTest test;
       test.Run(s, InpSelfTestBars);
       SMC_RunPanelTests(g_draw);
-      if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest())
+      if(!g_trade.RunDeferredRetrySelfTest() || !g_trade.RunResultJournalSelfTest() ||
+         !SMC_RunEntryFilterSelfTests())
          return INIT_FAILED;
      }
 
@@ -1506,8 +1540,11 @@ void ProcessConnection(void)
 //+------------------------------------------------------------------+
 void TradeConfirmedSetup(const SConnEvent &e)
   {
-   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog)
-      return;                          // not trading, not alerting, not scoring: nothing to do
+   bool phase2FiltersEnabled=(InpEntryRequireLiquiditySweep || InpEntryRequireStrongCISD ||
+                               InpEntryRequireFreshOB || InpEntryDistanceFilter ||
+                               InpEntryVolatilityFilter || InpEntrySecondTF);
+   if(!g_trade.IsEnabled() && !g_trade.Alerts() && !InpConfidenceLog && !phase2FiltersEnabled)
+      return;                          // not trading, alerting, scoring or filtering
    SOrderBlock ob;
    int idx = g_detector.FindById(e.obId);
    bool found = (idx >= 0 && g_detector.GetOB(idx, ob));
@@ -1521,9 +1558,10 @@ void TradeConfirmedSetup(const SConnEvent &e)
    double setupScore = 0.0;
    SSMCConfidence setupConfidence;
    ZeroMemory(setupConfidence);
+   double entryReferencePrice = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
+                                                        : SymbolInfoDouble(_Symbol, SYMBOL_BID);
    {
-      double entryPx = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
-                                               : SymbolInfoDouble(_Symbol, SYMBOL_BID);
+      double entryPx = entryReferencePrice;
       double stopPx  = (e.dir == SMC_DIR_BULL) ? ob.bottom : ob.top;
       double riskPx  = MathAbs(entryPx - stopPx);
       setupConfidence = SMC_Confidence(ob, e.trendScore, e.retestNo, e.cisdLevel, e.price,
@@ -1540,6 +1578,66 @@ void TradeConfirmedSetup(const SConnEvent &e)
          SMC_ConfidenceLog(InpConfidenceFile, setupConfidence, e.obId, e.dir, e.time, entryPx, stopPx, tpPx);
         }
    }
+
+   //--- Retrieve the exact CISD record attached to this OB/retest sequence.
+   //--- Missing metadata fails closed when the stronger-CISD filter is enabled.
+   SCISD setupCISD;
+   ZeroMemory(setupCISD);
+   if(InpEntryRequireStrongCISD)
+     {
+      for(int q=0; q<g_conn.SeqCount(); q++)
+        {
+         SConnSeq seq;
+         if(g_conn.GetSeq(q,seq) && seq.id==e.seqId && seq.obId==e.obId &&
+            seq.cisdId==e.cisdId && seq.hasCISD)
+           {
+            setupCISD=seq.cisd;
+            break;
+           }
+        }
+     }
+
+   bool atrRatioReady=true;
+   double atrRatio=1.0;
+   if(InpEntryVolatilityFilter)
+      atrRatioReady=SMC_GetClosedATRRatio(_Symbol,g_cisdTF,InpATRPeriod,InpEntryATRAvgBars,atrRatio);
+
+   int secondTFDirection=0;
+   int secondTFSeconds=0;
+   if(InpEntrySecondTF)
+     {
+      secondTFDirection=SMC_EntrySecondTFDirection(_Symbol,InpEntrySecondTFPeriod,InpEntrySecondTFEMAPeriod);
+      secondTFSeconds=PeriodSeconds(InpEntrySecondTFPeriod);
+     }
+
+   string filterReason;
+   bool filterPassed=SMC_EntryFiltersPass(ob,e,setupCISD,PeriodSeconds(g_obTF),PeriodSeconds(g_cisdTF),
+                                         entryReferencePrice,
+                                         InpEntryRequireLiquiditySweep,
+                                         InpEntryRequireStrongCISD,
+                                         InpEntryCISDMinConfirmATR,
+                                         InpEntryCISDMinSeriesCandles,
+                                         InpEntryRequireFreshOB,
+                                         InpEntryFreshOBMaxAgeBars,
+                                         InpEntryDistanceFilter,
+                                         InpEntryMaxDistanceATR,
+                                         InpEntryVolatilityFilter,
+                                         InpEntryATRMinRatio,
+                                         InpEntryATRMaxRatio,
+                                         atrRatioReady,
+                                         atrRatio,
+                                         InpEntrySecondTF,
+                                         secondTFDirection,
+                                         secondTFSeconds,
+                                         filterReason);
+   PrintFormat("[SMC-ENTRY-FILTER] %s OB #%I64d CISD #%I64d %s: %s%s",
+               filterPassed ? "ACCEPTED" : "REJECTED",e.obId,e.cisdId,
+               e.dir==SMC_DIR_BULL ? "BUY" : "SELL",filterReason,
+               InpEntryVolatilityFilter ? StringFormat(" | ATR ratio %.3f%s",atrRatio,atrRatioReady ? "" : " (unavailable)") : "");
+
+   if(!filterPassed)
+      return;                         // rejected signals remain in the confidence log, never reach execution
+
    g_trade.OnSignal(e.dir, ob.top, ob.bottom, e.obId, e.cisdId, setupScore,
                     setupConfidence, ob.atr, e.time, PeriodSeconds(g_cisdTF));
   }

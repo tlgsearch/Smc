@@ -8,8 +8,20 @@ on:
       - "**.mqh"
       - "scripts/windows-ci/**"
       - ".github/workflows/smc-windows-mt5-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**.mq5"
+      - "**.mqh"
+      - "scripts/windows-ci/**"
+      - ".github/workflows/smc-windows-mt5-ci.yml"
   workflow_dispatch:
     inputs:
+      run_phase2_comparison:
+        description: Run separate A-D XAUUSD Phase 2 entry-filter Strategy Tester comparisons
+        required: true
+        default: false
+        type: boolean
       run_gold_backtest:
         description: Run full-period and 99%-real-tick-window XAUUSD Strategy Tester checks
         required: true
@@ -104,6 +116,16 @@ jobs:
           SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
           SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: ./scripts/windows-ci/Run-GoldBacktest.ps1
+
+      - name: Run controlled Phase 2 A-D XAUUSD comparison
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase2_comparison) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase2-comparison]')) }}
+        shell: pwsh
+        env:
+          SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
+          SMC_MT5_DEMO_PASSWORD: ${{ secrets.SMC_MT5_DEMO_PASSWORD }}
+          SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
+          SMC_GOLD_TEST_SYMBOL: XAUUSD
+        run: ./scripts/windows-ci/Run-Phase2-Comparison.ps1
 
       - name: Upload compiled EA and logs
         if: always()
