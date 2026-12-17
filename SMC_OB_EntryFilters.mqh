@@ -347,7 +347,7 @@ bool SMC_RunEntryFilterSelfTests(void)
    //--- threshold must pass a 0.05 ATR extension when the configured series
    //--- minimum is one; requiring two candles must report a series-length gate.
    cisd.seriesCount=1;
-   cisd.confirmPrice=101.1;
+   cisd.confirmPrice=101.12;
    ok=SMC_EntryFiltersPass(ob,event,cisd,3600,300,entryReferencePrice,
                            false,true,0.05,1,false,10,
                            false,0.50,false,0.50,2.00,true,1.0,
