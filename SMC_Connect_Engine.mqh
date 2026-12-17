@@ -216,6 +216,7 @@ struct SConnEvent
 struct SConnStats
   {
    int               trendFiltered;    // CISDs rejected because they disagreed with the OB-timeframe trend
+   int               cisdConfirmedRaw;  // unique connected CISD confirmations before the trend gate
    int               registered;
    int               retests;                 // valid retests seen
    int               retestsIgnored;          // retests that started no sequence (Single mode / cap)
@@ -1078,6 +1079,7 @@ void CSMCConnection::Evaluate(const int q, const datetime closeTime)
          if(!e.Get(j, c) || c.dir != m_seq[q].dir || !SMC_CISDConfirmedState(c.state) || c.id <= m_seq[q].lastSeenCisdId)
             continue;
          m_seq[q].lastSeenCisdId = c.id;
+         m_st.cisdConfirmedRaw++;             // count every unique confirmation before trend rejection
          double tscore = 0.0;
          if(!TrendOK(m_seq[q].dir, c.confirmTime, tscore))
            {
@@ -1293,12 +1295,13 @@ string CSMCConnection::StatsText(void) const
       else if(m_set[k].state != CONN_OB_RETESTED)   waiting++;
      }
    return StringFormat("source std/zorder=%s/%s retest=%s cisd=%s | OBs=%d (waiting %d, invalidated %d) | "
-                       "retests=%d (ignored %d) sequences=%d activated=%d sweep=%d | CONFIRMED std/zorder=%d/%d bull/bear=%d/%d | "
+                       "rawCISD=%d trendAccepted=%d trendRejected=%d | retests=%d (ignored %d) sequences=%d activated=%d sweep=%d | CONFIRMED std/zorder=%d/%d bull/bear=%d/%d | "
                        "CISDs=%d (extra %d) | retraced=%d completed=%d | invalidated beforeCISD/monitoring=%d/%d expired=%d | "
                        "active now=%d max concurrent=%d",
                        m_s.useStandard ? "ON" : "OFF", m_s.useZOrder ? "ON" : "OFF",
                        m_s.multiRetest ? "MULTI" : "SINGLE", m_s.multiCISD ? "MULTI" : "SINGLE",
-                       m_st.registered, waiting, dead, m_st.retests, m_st.retestsIgnored, m_st.sequences,
+                       m_st.registered, waiting, dead, m_st.cisdConfirmedRaw, m_st.cisdHits, m_st.trendFiltered,
+                       m_st.retests, m_st.retestsIgnored, m_st.sequences,
                        m_st.activated, m_st.sweepStage, m_st.confirmedStd, m_st.confirmedZ, m_st.confirmedBull,
                        m_st.confirmedBear, m_st.cisdHits, m_st.multiExtra, m_st.retraced, m_st.completed,
                        m_st.invalidatedBeforeRetest, m_st.invalidatedMonitoring, m_st.expired,
