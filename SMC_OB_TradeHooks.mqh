@@ -16,6 +16,7 @@
 #include <Trade\Trade.mqh>
 #include "SMC_OB_Engine.mqh"
 #include "SMC_OB_Guards.mqh"
+#include "SMC_OB_Confidence.mqh"
 
 class CSMCTradeEngine
   {
@@ -47,7 +48,23 @@ private:
    long              m_openObId;
    double            m_openScore;
    double            m_openRiskMoney;
+   double            m_openRiskPrice;
    datetime          m_openTime;
+   long              m_openCisdId;
+   int               m_openDir;
+   double            m_openEntryPrice;
+   double            m_openInitialSL;
+   double            m_openInitialTP;
+   double            m_openVolume;
+   double            m_openATR;
+   double            m_openSpreadPoints;
+   int               m_openServerHour;
+   double            m_openMAEPrice;
+   double            m_openMFEPrice;
+   string            m_openMetadataStatus;
+   SSMCConfidence    m_openConfidence;
+   string            m_closeReasonOverride;
+   long              m_closeReasonPositionId;
    string            m_resultFile;
    int               m_resultHandle;
    int               m_skipped;
@@ -57,6 +74,11 @@ private:
    double            m_pendingScore;
    int               m_pendingDir;
    double            m_pendingStop;
+   double            m_pendingTarget;
+   long              m_pendingCisdId;
+   double            m_pendingATR;
+   double            m_pendingSpreadPoints;
+   SSMCConfidence    m_pendingConfidence;
    bool              m_orderAttempted;
    bool              m_deferredEntry;
    int               m_deferredAttempts;
@@ -64,6 +86,8 @@ private:
    double            m_deferredTop;
    double            m_deferredBottom;
    double            m_deferredScore;
+   double            m_deferredATR;
+   SSMCConfidence    m_deferredConfidence;
    long              m_deferredObId;
    long              m_deferredCisdId;
    datetime          m_deferredSignalTime;
@@ -108,6 +132,57 @@ private:
 
    //--- Treat active orders as exposure too, so a PLACED-but-not-filled
    //--- market request cannot be duplicated by the next signal.
+   double ExcursionR(const double excursionPrice,const double initialRiskPrice) const
+     {
+      if(initialRiskPrice<=0.0 || excursionPrice<0.0)
+         return 0.0;
+      return excursionPrice/initialRiskPrice;
+     }
+
+   double NetTradeProfit(const double gross,const double commission,
+                         const double swap,const double fee) const
+     {
+      return gross+commission+swap+fee;
+     }
+
+   string ServerSessionBucket(const int hour) const
+     {
+      if(hour>=0 && hour<=7)  return "server_00_07";
+      if(hour>=8 && hour<=15) return "server_08_15";
+      if(hour>=16 && hour<=23) return "server_16_23";
+      return "unknown";
+     }
+
+   string DealReasonText(const ENUM_DEAL_REASON reason) const
+     {
+      if(reason==DEAL_REASON_SL) return "stop_loss";
+      if(reason==DEAL_REASON_TP) return "take_profit";
+      if(reason==DEAL_REASON_SO) return "stop_out";
+      if(reason==DEAL_REASON_EXPERT) return "expert_or_ea";
+      if(reason==DEAL_REASON_CLIENT) return "client";
+      if(reason==DEAL_REASON_MOBILE) return "mobile";
+      if(reason==DEAL_REASON_WEB) return "web";
+      if(reason==DEAL_REASON_ROLLOVER) return "rollover";
+      if(reason==DEAL_REASON_VMARGIN) return "variation_margin";
+      if(reason==DEAL_REASON_SPLIT) return "split";
+      if(reason==DEAL_REASON_CORPORATE_ACTION) return "corporate_action";
+      return "unknown";
+     }
+
+   void UpdateOpenExcursions(const double currentPrice)
+     {
+      if(currentPrice<=0.0 || m_openEntryPrice<=0.0 ||
+         (m_openDir!=SMC_DIR_BULL && m_openDir!=SMC_DIR_BEAR))
+         return;
+      double move=(m_openDir==SMC_DIR_BULL)
+                  ? currentPrice-m_openEntryPrice
+                  : m_openEntryPrice-currentPrice;
+      if(move>m_openMFEPrice)
+         m_openMFEPrice=move;
+      if(-move>m_openMAEPrice)
+         m_openMAEPrice=-move;
+     }
+
    bool HasPosition(void) const
      {
       for(int i=PositionsTotal()-1; i>=0; i--)
@@ -339,13 +414,19 @@ private:
       return true;
      }
 
-   bool CloseConfirmed(const ulong ticket,const long identifier)
+   bool CloseConfirmed(const ulong ticket,const long identifier,const string exitReason="")
      {
       bool apiOk=m_trade.PositionClose(ticket);
       uint rc=m_trade.ResultRetcode();
       if(!apiOk || (rc!=TRADE_RETCODE_DONE && rc!=TRADE_RETCODE_DONE_PARTIAL))
          return false;
-      return !PositionIdentifierIsOpen(identifier);
+      bool closed=!PositionIdentifierIsOpen(identifier);
+      if(closed && StringLen(exitReason)>0)
+        {
+         m_closeReasonOverride=exitReason;
+         m_closeReasonPositionId=identifier;
+        }
+      return closed;
      }
 
    datetime TradeServerClock(void) const
@@ -383,6 +464,8 @@ private:
       m_deferredTop=0.0;
       m_deferredBottom=0.0;
       m_deferredScore=0.0;
+      m_deferredATR=0.0;
+      ZeroMemory(m_deferredConfidence);
       m_deferredObId=0;
       m_deferredCisdId=0;
       m_deferredSignalTime=0;
@@ -401,8 +484,10 @@ private:
       ClearDeferredEntry();
      }
 
-   void TrackConfirmedPosition(const ulong deal,const int dir,const double stop,
-                               const double fallbackRisk,const long obId,const double score)
+   void TrackConfirmedPosition(const ulong deal,const int dir,const double stop,const double target,
+                               const double fallbackRisk,const long obId,const long cisdId,
+                               const double score,const SSMCConfidence &confidence,
+                               const double atr,const double spreadPoints)
      {
       m_openPosId=0;
       if(deal>0 && HistoryDealSelect(deal))
@@ -411,32 +496,58 @@ private:
       ulong ticket=0;
       int posDir=0;
       datetime opened=0;
+      double fill=m_trade.ResultPrice();
+      double volume=m_trade.ResultVolume();
+      double actual=0.0;
+      double currentPrice=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      m_openInitialSL=stop;
+      m_openInitialTP=target;
       if(FindPosition(ticket,posDir,opened) && PositionSelectByTicket(ticket))
         {
          if(m_openPosId<=0)
             m_openPosId=PositionGetInteger(POSITION_IDENTIFIER);
-         double fill=PositionGetDouble(POSITION_PRICE_OPEN);
-         double volume=PositionGetDouble(POSITION_VOLUME);
-         double actual=0.0;
+         fill=PositionGetDouble(POSITION_PRICE_OPEN);
+         volume=PositionGetDouble(POSITION_VOLUME);
+         m_openInitialSL=PositionGetDouble(POSITION_SL);
+         m_openInitialTP=PositionGetDouble(POSITION_TP);
          if(LossAtStop(posDir,volume,fill,stop,actual))
             m_openRiskMoney=actual;
          else
             m_openRiskMoney=fallbackRisk;
          m_openTime=opened;
+         m_openDir=posDir;
+         currentPrice=PositionGetDouble(POSITION_PRICE_CURRENT);
         }
       else
         {
-         double fill=m_trade.ResultPrice();
-         double volume=m_trade.ResultVolume();
-         double actual=0.0;
          if(fill>0.0 && volume>0.0 && LossAtStop(dir,volume,fill,stop,actual))
             m_openRiskMoney=actual;
          else
             m_openRiskMoney=fallbackRisk;
-         m_openTime=TimeCurrent();
+         m_openTime=TradeServerClock();
+         m_openDir=dir;
         }
+
       m_openObId=obId;
+      m_openCisdId=cisdId;
       m_openScore=score;
+      m_openEntryPrice=fill;
+      m_openVolume=volume;
+      m_openRiskPrice=MathAbs(fill-stop);
+      m_openATR=atr;
+      m_openSpreadPoints=spreadPoints;
+      m_openInitialSL=stop;
+      m_openInitialTP=target;
+      m_openMAEPrice=0.0;
+      m_openMFEPrice=0.0;
+      m_openConfidence=confidence;
+      m_openMetadataStatus="complete";
+      m_closeReasonOverride="";
+      m_closeReasonPositionId=0;
+      MqlDateTime openedParts;
+      TimeToStruct(m_openTime,openedParts);
+      m_openServerHour=openedParts.hour;
+      UpdateOpenExcursions(currentPrice);
      }
 
 public:
@@ -446,12 +557,19 @@ public:
                         m_magic(0),m_obTF(PERIOD_CURRENT),m_ready(false),m_warned(false),
                         m_sent(0),m_closed(0),m_beMoved(0),m_rideExits(0),m_alerted(0),
                         m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
-                        m_openTime(0),m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
+                        m_openTime(0),m_openCisdId(0),m_openDir(SMC_DIR_BULL),
+                        m_openEntryPrice(0.0),m_openInitialSL(0.0),m_openInitialTP(0.0),
+                        m_openVolume(0.0),m_openRiskPrice(0.0),m_openATR(0.0),
+                        m_openSpreadPoints(0.0),m_openServerHour(-1),m_openMAEPrice(0.0),
+                        m_openMFEPrice(0.0),m_openMetadataStatus("unavailable"),
+                        m_closeReasonOverride(""),m_closeReasonPositionId(0),
+                        m_resultHandle(INVALID_HANDLE),m_skipped(0),m_last(""),
                         m_pendingOrder(0),m_pendingObId(0),m_pendingScore(0.0),
-                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0),
+                        m_pendingDir(SMC_DIR_BULL),m_pendingStop(0.0),m_pendingTarget(0.0),m_pendingCisdId(0),
+                        m_pendingATR(0.0),m_pendingSpreadPoints(0.0),
                         m_orderAttempted(false),m_deferredEntry(false),m_deferredAttempts(0),
                         m_deferredDir(SMC_DIR_BULL),m_deferredTop(0.0),m_deferredBottom(0.0),
-                        m_deferredScore(0.0),m_deferredObId(0),m_deferredCisdId(0),
+                        m_deferredScore(0.0),m_deferredATR(0.0),m_deferredObId(0),m_deferredCisdId(0),
                         m_deferredSignalTime(0),m_deferredExpires(0),m_deferredNextAttempt(0) {}
 
    void Init(const bool enabled,const double lots,const long magic,const int slippage,
@@ -486,10 +604,33 @@ public:
       m_pendingObId=0;
       m_pendingScore=0.0;
       m_pendingStop=0.0;
+      m_pendingTarget=0.0;
+      m_pendingCisdId=0;
+      m_pendingATR=0.0;
+      m_pendingSpreadPoints=0.0;
+      ZeroMemory(m_pendingConfidence);
       m_pendingDir=SMC_DIR_BULL;
       m_orderAttempted=false;
       ClearDeferredEntry();
       m_openPosId=0;
+      m_openObId=0;
+      m_openCisdId=0;
+      m_openScore=0.0;
+      m_openRiskMoney=0.0;
+      m_openRiskPrice=0.0;
+      m_openEntryPrice=0.0;
+      m_openInitialSL=0.0;
+      m_openInitialTP=0.0;
+      m_openVolume=0.0;
+      m_openATR=0.0;
+      m_openSpreadPoints=0.0;
+      m_openServerHour=-1;
+      m_openMAEPrice=0.0;
+      m_openMFEPrice=0.0;
+      m_openMetadataStatus="unavailable";
+      m_closeReasonOverride="";
+      m_closeReasonPositionId=0;
+      ZeroMemory(m_openConfidence);
       SyncPositionTracking();
      }
 
@@ -541,6 +682,7 @@ public:
      {
       if(m_resultHandle!=INVALID_HANDLE)
         {
+         FileFlush(m_resultHandle);
          FileClose(m_resultHandle);
          m_resultHandle=INVALID_HANDLE;
         }
@@ -610,34 +752,61 @@ public:
       if(!recovered && identifier!=m_openPosId)
          return; // do not attach another position to this trade's result record
 
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN);
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
       if(recovered)
         {
          m_openPosId=identifier;
          m_openTime=opened;
+         m_openDir=dir;
+         m_openEntryPrice=entry;
+         m_openVolume=volume;
+         m_openInitialSL=sl;
+         m_openInitialTP=tp;
+         m_openRiskPrice=(sl>0.0 ? MathAbs(entry-sl) : 0.0);
          m_openObId=0;
+         m_openCisdId=0;
          m_openScore=0.0;
+         m_openATR=0.0;
+         m_openSpreadPoints=0.0;
+         m_openServerHour=-1;
+         m_openMAEPrice=0.0;
+         m_openMFEPrice=0.0;
+         m_openMetadataStatus="recovered_incomplete";
+         ZeroMemory(m_openConfidence);
+         if(m_pendingOrder>0 && m_pendingObId>0)
+           {
+            m_openObId=m_pendingObId;
+            m_openCisdId=m_pendingCisdId;
+            m_openScore=m_pendingScore;
+            m_openConfidence=m_pendingConfidence;
+            m_openATR=m_pendingATR;
+            m_openSpreadPoints=m_pendingSpreadPoints;
+            m_openInitialSL=(m_pendingStop>0.0 ? m_pendingStop : sl);
+            m_openInitialTP=m_pendingTarget;
+            m_openRiskPrice=MathAbs(entry-m_openInitialSL);
+            m_openMetadataStatus="pending_order_reconciled";
+           }
+         double recoveredRisk=0.0;
+         if(m_openInitialSL>0.0 && LossAtStop(dir,volume,entry,m_openInitialSL,recoveredRisk))
+            m_openRiskMoney=recoveredRisk;
+         MqlDateTime openedParts;
+         TimeToStruct(opened,openedParts);
+         m_openServerHour=openedParts.hour;
+         PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; metadata %s, estimated risk %.2f",
+                     m_openPosId,m_openMetadataStatus,m_openRiskMoney);
         }
 
-      // Re-evaluate the exposure after partial fills/volume changes. Do not overwrite
-      // the original R denominator after the stop has already been moved to breakeven.
-      double sl=PositionGetDouble(POSITION_SL);
-      double entry=PositionGetDouble(POSITION_PRICE_OPEN);
-      double volume=PositionGetDouble(POSITION_VOLUME);
-      if(sl>0.0)
-        {
-         double currentRisk=0.0;
-         if(LossAtStop(dir,volume,entry,sl,currentRisk))
-            m_openRiskMoney=currentRisk;
-        }
-
-      if(recovered)
-         PrintFormat("[SMC-TRADE] recovered open position %I64d for close tracking; estimated risk %.2f",
-                     m_openPosId,m_openRiskMoney);
+      // Preserve the original risk denominator after break-even/stop movement.
+      UpdateOpenExcursions(PositionGetDouble(POSITION_PRICE_CURRENT));
      }
 
    //--- A signal is sized and margin-checked before an order request is sent.
    bool AttemptSignal(const int dir,const double obTop,const double obBottom,
-                      const long obId,const long cisdId,const double score=0.0)
+                      const long obId,const long cisdId,const double score,
+                      const SSMCConfidence &confidence,const double atr)
      {
       m_orderAttempted=false;
       if(!m_ready || (!m_enabled && !m_alerts))
@@ -656,6 +825,7 @@ public:
 
       int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
       double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      double spreadPoints=(point>0.0 ? (tick.ask-tick.bid)/point : 0.0);
       double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
       double entry=(dir==SMC_DIR_BULL) ? tick.ask : tick.bid;
       double sl=(dir==SMC_DIR_BULL) ? obBottom : obTop;
@@ -789,7 +959,7 @@ public:
 
       if(FilledRetcode(apiOk))
         {
-         TrackConfirmedPosition(deal,dir,sl,expectedLoss,obId,score);
+         TrackConfirmedPosition(deal,dir,sl,tp,expectedLoss,obId,cisdId,score,confidence,atr,spreadPoints);
          m_sent++;
          if(m_alerts)
             EntryAlert(dir,fillPrice>0.0 ? fillPrice : entry,sl,tp,obId,true);
@@ -818,6 +988,11 @@ public:
          m_pendingScore=score;
          m_pendingDir=dir;
          m_pendingStop=sl;
+         m_pendingTarget=tp;
+         m_pendingCisdId=cisdId;
+         m_pendingATR=atr;
+         m_pendingSpreadPoints=spreadPoints;
+         m_pendingConfidence=confidence;
          m_last=StringFormat("order %I64u placed; waiting for broker fill confirmation",order);
          Print("[SMC-TRADE] ",m_last);
          return false;
@@ -844,7 +1019,8 @@ public:
    //--- A market-closed response may be retried only while the original CISD
    //--- confirmation is still fresh. Every other rejection remains fail-closed.
    bool OnSignal(const int dir,const double obTop,const double obBottom,
-                 const long obId,const long cisdId,const double score=0.0,
+                 const long obId,const long cisdId,const double score,
+                 const SSMCConfidence &confidence,const double atr,
                  const datetime signalTime=0,const int retryWindowSeconds=0)
      {
       if(m_deferredEntry)
@@ -855,7 +1031,7 @@ public:
          return false;
         }
 
-      bool placed=AttemptSignal(dir,obTop,obBottom,obId,cisdId,score);
+      bool placed=AttemptSignal(dir,obTop,obBottom,obId,cisdId,score,confidence,atr);
       if(placed || !m_orderAttempted || !IsMarketClosedRetcode(m_trade.ResultRetcode()))
          return placed;
 
@@ -877,6 +1053,8 @@ public:
       m_deferredTop=obTop;
       m_deferredBottom=obBottom;
       m_deferredScore=score;
+      m_deferredATR=atr;
+      m_deferredConfidence=confidence;
       m_deferredObId=obId;
       m_deferredCisdId=cisdId;
       m_deferredSignalTime=origin;
@@ -918,7 +1096,8 @@ public:
         }
 
       bool placed=AttemptSignal(m_deferredDir,m_deferredTop,m_deferredBottom,
-                                m_deferredObId,m_deferredCisdId,m_deferredScore);
+                                m_deferredObId,m_deferredCisdId,m_deferredScore,
+                                m_deferredConfidence,m_deferredATR);
       if(placed || m_pendingOrder>0)
         {
          ClearDeferredEntry();
@@ -945,6 +1124,20 @@ public:
       if(StringLen(reason)==0)
          reason="entry preflight or broker execution rejected the setup";
       DiscardDeferredEntry(reason,false);
+     }
+
+   bool RunResultJournalSelfTest(void) const
+     {
+      bool ok=(MathAbs(NetTradeProfit(100.0,-2.0,-3.0,-1.0)-94.0)<1e-9) &&
+              (MathAbs(ExcursionR(1.0,2.0)-0.5)<1e-9) &&
+              (ExcursionR(1.0,0.0)==0.0) &&
+              (ServerSessionBucket(7)=="server_00_07") &&
+              (ServerSessionBucket(12)=="server_08_15") &&
+              (ServerSessionBucket(20)=="server_16_23") &&
+              (DealReasonText(DEAL_REASON_SL)=="stop_loss") &&
+              (DealReasonText(DEAL_REASON_TP)=="take_profit");
+      Print("[SMC-TRADE][TEST] result journal calculations ",ok ? "PASSED" : "FAILED");
+      return ok;
      }
 
    bool RunDeferredRetrySelfTest(void) const
@@ -1031,7 +1224,23 @@ public:
             m_openPosId=positionId;
             m_openTime=openTime;
             m_openObId=m_pendingObId;
+            m_openCisdId=m_pendingCisdId;
             m_openScore=m_pendingScore;
+            m_openDir=m_pendingDir;
+            m_openEntryPrice=weightedPrice/totalVolume;
+            m_openVolume=totalVolume;
+            m_openInitialSL=m_pendingStop;
+            m_openInitialTP=m_pendingTarget;
+            m_openRiskPrice=MathAbs(m_openEntryPrice-m_openInitialSL);
+            m_openATR=m_pendingATR;
+            m_openSpreadPoints=m_pendingSpreadPoints;
+            m_openConfidence=m_pendingConfidence;
+            m_openMetadataStatus="pending_order_reconciled_no_live_sample";
+            m_openMAEPrice=0.0;
+            m_openMFEPrice=0.0;
+            MqlDateTime pendingOpenedParts;
+            TimeToStruct(openTime,pendingOpenedParts);
+            m_openServerHour=pendingOpenedParts.hour;
             double risk=0.0;
             if(LossAtStop(m_pendingDir,totalVolume,weightedPrice/totalVolume,m_pendingStop,risk))
                m_openRiskMoney=risk;
@@ -1042,7 +1251,13 @@ public:
          if(m_openPosId==positionId)
            {
             m_openObId=m_pendingObId;
+            m_openCisdId=m_pendingCisdId;
             m_openScore=m_pendingScore;
+            m_openConfidence=m_pendingConfidence;
+            m_openATR=m_pendingATR;
+            m_openSpreadPoints=m_pendingSpreadPoints;
+            if(m_openMetadataStatus!="pending_order_reconciled_no_live_sample")
+               m_openMetadataStatus="pending_order_reconciled";
             m_sent++;
             m_last=StringFormat("placed order %I64u confirmed from deal history; position %I64d reconciled",
                                 order,positionId);
@@ -1051,6 +1266,11 @@ public:
             m_pendingObId=0;
             m_pendingScore=0.0;
             m_pendingStop=0.0;
+            m_pendingTarget=0.0;
+            m_pendingCisdId=0;
+            m_pendingATR=0.0;
+            m_pendingSpreadPoints=0.0;
+            ZeroMemory(m_pendingConfidence);
             if(!PositionIdentifierIsOpen(positionId))
                RecordClosedTrade(); // also accounts for a trade closed before the next tick
             return;
@@ -1064,6 +1284,7 @@ public:
       m_pendingObId=0;
       m_pendingScore=0.0;
       m_pendingStop=0.0;
+      m_pendingTarget=0.0;
      }
 
    void RecordClosedTrade(void)
@@ -1077,23 +1298,48 @@ public:
          return;
         }
 
-      double profit=0.0;
+      double grossProfit=0.0,commission=0.0,swap=0.0,fee=0.0;
+      double exitPriceVolume=0.0,exitVolume=0.0;
       datetime closeTime=0;
+      ENUM_DEAL_REASON lastCloseReason=(ENUM_DEAL_REASON)-1;
       int deals=HistoryDealsTotal();
       for(int i=0; i<deals; i++)
         {
          ulong deal=HistoryDealGetTicket(i);
          if(deal==0)
             continue;
-         profit+=HistoryDealGetDouble(deal,DEAL_PROFIT)+
-                 HistoryDealGetDouble(deal,DEAL_SWAP)+
-                 HistoryDealGetDouble(deal,DEAL_COMMISSION);
-         datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
-         if(dealTime>closeTime)
-            closeTime=dealTime;
+         grossProfit+=HistoryDealGetDouble(deal,DEAL_PROFIT);
+         commission+=HistoryDealGetDouble(deal,DEAL_COMMISSION);
+         swap+=HistoryDealGetDouble(deal,DEAL_SWAP);
+         fee+=HistoryDealGetDouble(deal,DEAL_FEE);
+         ENUM_DEAL_ENTRY entryKind=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+         if(entryKind==DEAL_ENTRY_OUT || entryKind==DEAL_ENTRY_OUT_BY || entryKind==DEAL_ENTRY_INOUT)
+           {
+            double closeDealVolume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+            double closeDealPrice=HistoryDealGetDouble(deal,DEAL_PRICE);
+            if(closeDealVolume>0.0 && closeDealPrice>0.0)
+              {
+               exitPriceVolume+=closeDealPrice*closeDealVolume;
+               exitVolume+=closeDealVolume;
+              }
+            datetime dealTime=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
+            if(dealTime>=closeTime)
+              {
+               closeTime=dealTime;
+               lastCloseReason=(ENUM_DEAL_REASON)HistoryDealGetInteger(deal,DEAL_REASON);
+              }
+           }
         }
 
-      double realisedR=(m_openRiskMoney>0.0) ? profit/m_openRiskMoney : 0.0;
+      double netProfit=NetTradeProfit(grossProfit,commission,swap,fee);
+      double exitPrice=(exitVolume>0.0 ? exitPriceVolume/exitVolume : 0.0);
+      double realisedR=(m_openRiskMoney>0.0 ? netProfit/m_openRiskMoney : 0.0);
+      string exitReason=DealReasonText(lastCloseReason);
+      if(m_closeReasonPositionId==m_openPosId && StringLen(m_closeReasonOverride)>0)
+         exitReason=m_closeReasonOverride;
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      string direction=(m_openDir==SMC_DIR_BULL ? "BUY" : (m_openDir==SMC_DIR_BEAR ? "SELL" : "UNKNOWN"));
+
       if(StringLen(m_resultFile)>0)
         {
          if(m_resultHandle==INVALID_HANDLE)
@@ -1101,29 +1347,78 @@ public:
             m_resultHandle=FileOpen(m_resultFile,FILE_READ|FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON,',');
             if(m_resultHandle!=INVALID_HANDLE)
                FileSeek(m_resultHandle,0,SEEK_END);
+            else
+              {
+               PrintFormat("[SMC-TRADE] unable to open result journal %s (error %d); close will be retried",
+                           m_resultFile,GetLastError());
+               return; // do not clear the in-memory position before its result can be written
+              }
            }
          if(m_resultHandle!=INVALID_HANDLE)
            {
             if(FileSize(m_resultHandle)==0)
-               FileWrite(m_resultHandle,"open_time","close_time","symbol","ob_id","score",
-                         "risk_money","profit","realised_r");
+               FileWrite(m_resultHandle,"position_id","open_time","close_time","symbol","direction","volume",
+                         "entry_price","initial_sl","initial_tp","exit_price","exit_reason","ob_id","cisd_id",
+                         "confidence_score","confidence_trend","confidence_quality","confidence_impulse",
+                         "confidence_freshness","confidence_retest","confidence_height","confidence_fvg",
+                         "confidence_cisd","confidence_spread","confidence_session","confidence_sweep",
+                         "atr","spread_points","server_hour","server_session_bucket","mae_price","mfe_price",
+                         "mae_r","mfe_r","risk_money","gross_profit","commission","swap","fee","net_profit",
+                         "realised_r","metadata_status");
             FileSeek(m_resultHandle,0,SEEK_END);
-            FileWrite(m_resultHandle,TimeToString(m_openTime,TIME_DATE|TIME_MINUTES),
-                      TimeToString(closeTime>0 ? closeTime : TimeCurrent(),TIME_DATE|TIME_MINUTES),
-                      _Symbol,m_openObId,DoubleToString(m_openScore,1),
-                      DoubleToString(m_openRiskMoney,2),DoubleToString(profit,2),
-                      DoubleToString(realisedR,3));
+            uint written=FileWrite(m_resultHandle,m_openPosId,
+                      TimeToString(m_openTime,TIME_DATE|TIME_SECONDS),
+                      TimeToString(closeTime>0 ? closeTime : TimeCurrent(),TIME_DATE|TIME_SECONDS),
+                      _Symbol,direction,DoubleToString(m_openVolume,2),
+                      DoubleToString(m_openEntryPrice,digits),DoubleToString(m_openInitialSL,digits),
+                      DoubleToString(m_openInitialTP,digits),DoubleToString(exitPrice,digits),exitReason,
+                      m_openObId,m_openCisdId,DoubleToString(m_openScore,1),
+                      DoubleToString(m_openConfidence.trend,2),DoubleToString(m_openConfidence.quality,2),
+                      DoubleToString(m_openConfidence.impulse,2),DoubleToString(m_openConfidence.freshness,2),
+                      DoubleToString(m_openConfidence.retest,2),DoubleToString(m_openConfidence.height,2),
+                      DoubleToString(m_openConfidence.fvg,2),DoubleToString(m_openConfidence.cisd,2),
+                      DoubleToString(m_openConfidence.spread,2),DoubleToString(m_openConfidence.session,2),
+                      DoubleToString(m_openConfidence.sweep,2),DoubleToString(m_openATR,6),
+                      DoubleToString(m_openSpreadPoints,1),m_openServerHour,
+                      ServerSessionBucket(m_openServerHour),DoubleToString(m_openMAEPrice,digits),
+                      DoubleToString(m_openMFEPrice,digits),DoubleToString(ExcursionR(m_openMAEPrice,m_openRiskPrice),3),
+                      DoubleToString(ExcursionR(m_openMFEPrice,m_openRiskPrice),3),
+                      DoubleToString(m_openRiskMoney,2),DoubleToString(grossProfit,2),
+                      DoubleToString(commission,2),DoubleToString(swap,2),DoubleToString(fee,2),
+                      DoubleToString(netProfit,2),DoubleToString(realisedR,3),m_openMetadataStatus);
             FileFlush(m_resultHandle);
+            if(written==0)
+              {
+               PrintFormat("[SMC-TRADE] result journal write failed for position %I64d (error %d); close will be retried",
+                           m_openPosId,GetLastError());
+               return;
+              }
            }
         }
-      PrintFormat("[SMC-TRADE] closed OB #%I64d: %.2f (%.2f R), score %.1f",
-                  m_openObId,profit,realisedR,m_openScore);
+
+      PrintFormat("[SMC-TRADE] closed OB #%I64d: net %.2f (%.2f R), gross %.2f, costs %.2f, score %.1f, exit %s",
+                  m_openObId,netProfit,realisedR,grossProfit,commission+swap+fee,m_openScore,exitReason);
       if(m_guard!=NULL)
-         m_guard.OnTradeClosed(profit);
+         m_guard.OnTradeClosed(netProfit);
       m_openPosId=0;
       m_openObId=0;
+      m_openCisdId=0;
       m_openScore=0.0;
       m_openRiskMoney=0.0;
+      m_openRiskPrice=0.0;
+      m_openEntryPrice=0.0;
+      m_openInitialSL=0.0;
+      m_openInitialTP=0.0;
+      m_openVolume=0.0;
+      m_openATR=0.0;
+      m_openSpreadPoints=0.0;
+      m_openServerHour=-1;
+      m_openMAEPrice=0.0;
+      m_openMFEPrice=0.0;
+      m_openMetadataStatus="unavailable";
+      ZeroMemory(m_openConfidence);
+      m_closeReasonOverride="";
+      m_closeReasonPositionId=0;
       m_openTime=0;
      }
 
@@ -1144,7 +1439,7 @@ public:
       long identifier=0;
       if(PositionSelectByTicket(ticket))
          identifier=PositionGetInteger(POSITION_IDENTIFIER);
-      if(CloseConfirmed(ticket,identifier))
+      if(CloseConfirmed(ticket,identifier,"equity_stop"))
         {
          m_guard.ClearFlatten();
          Print("[SMC-TRADE] equity-stop flatten confirmed by broker");
@@ -1240,7 +1535,7 @@ public:
       if((posDir==SMC_DIR_BULL && price>=target) ||
          (posDir==SMC_DIR_BEAR && price<=target))
         {
-         if(!CloseConfirmed(ticket,identifier))
+         if(!CloseConfirmed(ticket,identifier,"opposite_ob_target"))
            {
             m_last=StringFormat("ride exit not confirmed: %u (%s)",
                                 m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
@@ -1285,7 +1580,7 @@ public:
       SOrderBlock ob;
       if(idx<0 || !det.GetOB(idx,ob) || ob.confirmTime<=opened)
          return false;
-      if(!CloseConfirmed(ticket,identifier))
+      if(!CloseConfirmed(ticket,identifier,"opposite_ob_retest"))
         {
          m_last=StringFormat("opposite-block close not confirmed: %u (%s)",
                              m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());

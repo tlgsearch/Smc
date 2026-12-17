@@ -20,6 +20,31 @@ def fail(message: str) -> None:
     print(f"FAIL: {message}")
     raise SystemExit(1)
 
+def count_mql_arguments(fragment: str) -> int:
+    """Count top-level comma-separated MQL arguments, respecting strings/calls."""
+    depth = 0
+    quoted = False
+    escaped = False
+    count = 1
+    for char in fragment:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+            continue
+        if char == '"':
+            quoted = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            count += 1
+    return count
+
 def main() -> None:
     for path in REQUIRED:
         if not path.is_file():
@@ -66,6 +91,49 @@ def main() -> None:
     if "e.time, PeriodSeconds(g_cisdTF)" not in source:
         fail("deferred entries must expire against the original CISD confirmation window")
     print("PASS: market-closed entry retries are bounded, signal-expiring, and serviced on tick/timer")
+
+    journal_fields = (
+        "position_id", "open_time", "close_time", "symbol", "direction", "volume",
+        "entry_price", "initial_sl", "initial_tp", "exit_price", "exit_reason", "ob_id",
+        "cisd_id", "confidence_score", "confidence_trend", "confidence_quality",
+        "confidence_impulse", "confidence_freshness", "confidence_retest", "confidence_height",
+        "confidence_fvg", "confidence_cisd", "confidence_spread", "confidence_session",
+        "confidence_sweep", "atr", "spread_points", "server_hour", "server_session_bucket",
+        "mae_price", "mfe_price", "mae_r", "mfe_r", "risk_money", "gross_profit",
+        "commission", "swap", "fee", "net_profit", "realised_r", "metadata_status",
+    )
+    missing_journal = [field for field in journal_fields if f'"{field}"' not in trade_source]
+    if missing_journal:
+        fail("detailed trade journal is missing fields: " + ", ".join(missing_journal))
+
+    header_call = re.search(
+        r'FileWrite\(m_resultHandle,("position_id"[\s\S]*?)\);',
+        trade_source,
+    )
+    row_call = re.search(
+        r'uint written=FileWrite\(m_resultHandle,([\s\S]*?)\);\s*FileFlush',
+        trade_source,
+    )
+    if not header_call or not row_call:
+        fail("trade journal header or data-row FileWrite call is missing")
+    actual_header = re.findall(r'"([^"]+)"', header_call.group(1))
+    if tuple(actual_header) != journal_fields:
+        fail("trade journal header order does not match the documented 41-column schema")
+    if count_mql_arguments(row_call.group(1)) != len(journal_fields):
+        fail("trade journal data row does not write exactly one value per header column")
+    if len(set(actual_header)) != len(actual_header):
+        fail("trade journal header contains duplicate columns")
+    for required in (
+        "RunResultJournalSelfTest", "UpdateOpenExcursions", "DealReasonText",
+        "DEAL_FEE", "m_openRiskPrice", "equity_stop", "opposite_ob_target",
+        "opposite_ob_retest", "SMC_Results_v2.csv",
+    ):
+        haystack = trade_source + source
+        if required not in haystack:
+            fail(f"trade journal diagnostic requirement missing: {required}")
+    if "g_trade.RunResultJournalSelfTest()" not in source:
+        fail("result journal self-test is not wired into the EA startup self-test")
+    print("PASS: detailed trade journal covers entry/exit, score components, excursions and trading costs")
 
     presets = sorted((ROOT / "presets").rglob("*.set"))
     if not presets:
