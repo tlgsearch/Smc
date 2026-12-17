@@ -71,7 +71,7 @@ $required = [ordered]@{
   InpExitOnSetupInvalidation = "false"
 }
 foreach ($key in $required.Keys) {
-  $newKeys = @("InpBreakEvenUseATR","InpBreakEvenATRMult","InpBreakEvenBufferPoints","InpPartialProfitTaking","InpPartialProfitAtR","InpPartialProfitClosePercent","InpStructureTrailing","InpStructureTrailBufferPoints","InpExitOnSetupInvalidation")
+  $newKeys = @("InpEntryRequireStrongCISD","InpBreakEvenUseATR","InpBreakEvenATRMult","InpBreakEvenBufferPoints","InpPartialProfitTaking","InpPartialProfitAtR","InpPartialProfitClosePercent","InpStructureTrailing","InpStructureTrailBufferPoints","InpExitOnSetupInvalidation")
   if (-not $baseValues.Contains($key) -and $key -notin $newKeys) {
     throw "Gold baseline preset is missing $key."
   }
