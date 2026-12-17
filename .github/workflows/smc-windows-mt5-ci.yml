@@ -31,6 +31,11 @@ on:
         required: true
         default: false
         type: boolean
+      run_phase2_cisd_oos:
+        description: Run predefined stronger-CISD thresholds on the untouched XAUUSD real-tick holdout
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -130,6 +135,16 @@ jobs:
           SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
           SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: ./scripts/windows-ci/Run-Phase2-Comparison.ps1
+
+      - name: Run stronger-CISD threshold holdout comparison
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase2_cisd_oos) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase2-cisd-oos]')) }}
+        shell: pwsh
+        env:
+          SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
+          SMC_MT5_DEMO_PASSWORD: ${{ secrets.SMC_MT5_DEMO_PASSWORD }}
+          SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
+          SMC_GOLD_TEST_SYMBOL: XAUUSD
+        run: ./scripts/windows-ci/Run-Phase2-CISD-OOS.ps1
 
       - name: Upload compiled EA and logs
         if: always()
