@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import csv
 import importlib.util
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -78,15 +76,6 @@ class Phase5ForwardReportTests(unittest.TestCase):
         assert spec and spec.loader
         spec.loader.exec_module(module)
 
-        def row(opened: str, closed: str, profit: str) -> dict[str, str]:
-            return {
-                "open_time": opened, "close_time": closed, "net_profit": profit,
-                "spread_points": "28", "volume": "0.01", "realised_r": "1.0",
-                "exit_reason": "take_profit", "direction": "buy",
-                "entry_price": "2000", "exit_price": "2001",
-            }
-
-        rows = module.read_trades_from_rows if hasattr(module, "read_trades_from_rows") else None
         parsed = [
             {"close_time": module.parse_time("2026.12.14 12:00:00"), "net_profit": 10.0},
             {"close_time": module.parse_time("2026.12.15 12:00:00"), "net_profit": -2.0},
