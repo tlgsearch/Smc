@@ -112,6 +112,19 @@ public:
    int               FindById(const long id) const;
    bool              HasOB(const int dir, const datetime obTime) const;
    int               GetLiveOBs(const int dir, SOrderBlock &out[]) const;
+   bool              LatestUnbrokenSwing(const int type, SSwing &out) const
+     {
+      for(int i=m_structure.SwingCount(type)-1; i>=0; i--)
+        {
+         SSwing sw;
+         if(m_structure.GetSwing(type,i,sw) && !sw.broken)
+           {
+            out=sw;
+            return true;
+           }
+        }
+      return false;
+     }
    int               PendingCount(void) const { return ArraySize(m_pending); }
 
    int               EventCount(void) const { return ArraySize(m_events); }
