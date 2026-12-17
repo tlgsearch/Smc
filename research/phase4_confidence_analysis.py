@@ -31,6 +31,10 @@ def normalize_row(raw: Mapping[str,str], line_number: int=0) -> dict:
     except (ValueError,TypeError) as exc: raise ValueError(f"row {line_number}: invalid required value ({exc})") from exc
     if closed<opened: raise ValueError(f"row {line_number}: close_time precedes open_time")
     if not 0<=score<=100: raise ValueError(f"row {line_number}: confidence_score outside 0..100")
+    metadata_status=(raw.get("metadata_status") or "").strip() or "unknown"
+    # Restart recovery without persisted entry metadata must not be mistaken
+    # for a genuine zero-score trade in score-band or threshold analysis.
+    score_available=metadata_status not in ("recovered_incomplete","unavailable")
     direction=(raw.get("direction") or "").strip().upper()
     if direction not in ("BUY","SELL"): raise ValueError(f"row {line_number}: direction must be BUY or SELL")
     ratio_text=(raw.get("atr_ratio") or "").strip()
@@ -40,13 +44,14 @@ def normalize_row(raw: Mapping[str,str], line_number: int=0) -> dict:
     if volatility not in ("low","normal","high"): volatility="unavailable"
     trend=(raw.get("market_trend") or "").strip().lower()
     if trend not in ("bullish","bearish"): trend="neutral_or_unfiltered"
-    return {"open_time":opened,"close_time":closed,"direction":direction,"score":score,
+    return {"open_time":opened,"close_time":closed,"direction":direction,"score":score if score_available else None,
             "session":(raw.get("server_session_bucket") or "").strip() or "unknown",
             "realised_r":r,"net_profit":net,"market_trend":trend,"atr_ratio":ratio,
-            "volatility_band":volatility,"metadata_status":(raw.get("metadata_status") or "").strip() or "unknown",
+            "volatility_band":volatility,"metadata_status":metadata_status,
             "symbol":(raw.get("symbol") or "").strip() or "unknown"}
 
-def score_bucket(score: float) -> str:
+def score_bucket(score: float|None) -> str:
+    if score is None: return "unavailable"
     for label,low,high in SCORE_BUCKETS:
         if low<=score<high: return label
     return "invalid"
@@ -73,7 +78,9 @@ def trade_metrics(rows: Sequence[Mapping]) -> dict:
     return {"trades":count,"wins":wins,"losses":losses,"breakeven":breakeven,"win_rate_pct":wins/count*100,
             "net_profit":sum(float(x["net_profit"]) for x in ordered),"profit_factor_r":pf,
             "expectancy_r":avg,"average_r":avg,"max_drawdown_r":max_dd,
-            "average_score":sum(float(x["score"]) for x in ordered)/count}
+            "scored_trades":sum(x["score"] is not None for x in ordered),
+            "average_score":sum(float(x["score"]) for x in ordered if x["score"] is not None)/
+                            max(1,sum(x["score"] is not None for x in ordered))}
 
 def grouped_rows(rows: Sequence[Mapping], field: str) -> list[dict]:
     groups=defaultdict(list)
@@ -92,7 +99,8 @@ def threshold_sweep(rows: Sequence[Mapping], thresholds: Iterable[float]=THRESHO
     train,holdout=chronological_split(rows); result=[]
     for threshold in thresholds:
         for sample,subset in (("all",rows),("chronological_train",train),("chronological_holdout",holdout)):
-            metrics=trade_metrics([x for x in subset if x["score"]>=threshold])
+            selected=list(subset) if threshold==0 else [x for x in subset if x["score"] is not None and x["score"]>=threshold]
+            metrics=trade_metrics(selected)
             result.append({"threshold":threshold,"sample":sample,"trades":metrics["trades"],
                 "win_rate_pct":metrics["win_rate_pct"],"profit_factor_r":metrics["profit_factor_r"],
                 "expectancy_r":metrics["expectancy_r"],"net_profit":metrics["net_profit"],
@@ -138,8 +146,10 @@ def build_report(rows: Sequence[Mapping], source: str):
     by_direction_score=[]
     for side in ("BUY","SELL"):
         for label,low,high in SCORE_BUCKETS:
-            subset=[x for x in rows if x["direction"]==side and low<=x["score"]<high]
+            subset=[x for x in rows if x["direction"]==side and x["score"] is not None and low<=x["score"]<high]
             by_direction_score.append({"direction":side,"score_band":label,**trade_metrics(subset)})
+        unavailable=[x for x in rows if x["direction"]==side and x["score"] is None]
+        by_direction_score.append({"direction":side,"score_band":"unavailable",**trade_metrics(unavailable)})
     sweep=threshold_sweep(rows); train,holdout=chronological_split(rows); overall=trade_metrics(rows)
     report=[
         "# Phase 4 — Confidence score performance","",f"Source: {source}. Completed trades: **{overall['trades']}**.","",
@@ -177,7 +187,8 @@ def build_report(rows: Sequence[Mapping], source: str):
         "- Small groups are descriptive only; do not adopt a threshold from a handful of observations.",
         "- A threshold must improve genuinely unseen out-of-sample results versus the unchanged baseline, with adequate trade counts and acceptable drawdown.",
         "- The minimum confidence score input remains disabled by default. Existing score weights and baseline behaviour are unchanged.",
-        "- Missing volatility data and neutral/unfiltered trend must not be interpreted as measured market states.",""
+        "- Missing volatility data and neutral/unfiltered trend must not be interpreted as measured market states.",
+        "- Trades recovered after restart without saved entry metadata remain in overall returns but are excluded from score bands and non-zero threshold tests.",""
     ]
     breakdowns={"score_bands":score_rows,
       "scenario_breakdowns":[{"dimension":dim,**row} for dim,group in
