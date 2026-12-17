@@ -38,7 +38,8 @@ on:
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency:
   group: smc-windows-mt5-${{ github.ref }}
@@ -154,6 +155,39 @@ jobs:
           SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: ./scripts/windows-ci/Run-Phase2-CISD-OOS.ps1
 
+      - name: Stage compiled EA binary for repository publication
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $compiled = Join-Path $env:GITHUB_WORKSPACE "build/mt5/SMC_OrderBlock_EA.ex5"
+          $tracked = Join-Path $env:GITHUB_WORKSPACE "SMC_OrderBlock_EA.ex5"
+          if (-not (Test-Path $compiled)) { throw "Compiled EA binary is missing: $compiled" }
+          Copy-Item -LiteralPath $compiled -Destination $tracked -Force
+          $sourceHash = (Get-FileHash -LiteralPath $compiled -Algorithm SHA256).Hash
+          $trackedHash = (Get-FileHash -LiteralPath $tracked -Algorithm SHA256).Hash
+          if ($sourceHash -ne $trackedHash) { throw "Staged EX5 hash does not match compiled output." }
+          Write-Host "PASS: staged compiled EX5 SHA256 $sourceHash"
+      - name: Open PR to publish the freshly compiled EA binary
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/update-compiled-ex5
+          delete-branch: true
+          add-paths: SMC_OrderBlock_EA.ex5
+          commit-message: "chore(release): publish compiled MT5 expert advisor"
+          title: "Publish latest compiled SMC_OrderBlock_EA.ex5"
+          body: |
+            ## Compiled EA binary refresh
+
+            This pull request publishes the `SMC_OrderBlock_EA.ex5` produced by the successful Windows MT5 CI run on `main`.
+
+            - Compiled from the current `SMC_OrderBlock_EA.mq5` and included `.mqh` modules.
+            - The EA compilation and deterministic self-tests completed before this PR was opened.
+            - No source code, strategy settings, or default trading parameters are changed by this binary-only update.
+
+            Please verify the associated Windows MT5 CI run before merging.
       - name: Upload compiled EA and logs
         if: always()
         uses: actions/upload-artifact@v4
