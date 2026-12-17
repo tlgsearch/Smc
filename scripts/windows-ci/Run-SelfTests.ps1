@@ -49,6 +49,8 @@ $commonIni = Join-Path $configDir "common.ini"
 $commonContent = "[Common]`r`nLogin=$demoLogin`r`nServer=$demoServer`r`nPassword=$demoPassword`r`n"
 [System.IO.File]::WriteAllText($commonIni, $commonContent, [System.Text.UTF8Encoding]::new($false))
 
+# Synthetic unit checks are the pass/fail gate. The CopyRates-based real-market
+# parity checks are covered separately by the XAUUSD historical workflows.
 @"
 [Tester]
 Expert=SMC_OrderBlock_EA.ex5
@@ -73,8 +75,6 @@ ShutdownTerminal=1
 [TesterInputs]
 InpEnableTrading=false
 InpRunSelfTest=true
-# Keep the required pass/fail checks synthetic and deterministic. Optional
-# real-data parity checks are covered by separate XAUUSD validation workflows.
 InpSelfTestBars=0
 InpEnableCISD=true
 InpConnEnable=true
@@ -110,7 +110,7 @@ $combined = ($logs | ForEach-Object { "===== $($_.FullName) =====" + [Environmen
 $combined | Set-Content (Join-Path $reports "combined-selftest.log")
 $combined | Write-Host
 
-# Every suite must have executed and completed. A SKIP or missing summary is not a pass.
+# Required synthetic suites must pass. Optional real-data checks may log SKIP because they are intentionally excluded here.
 $required = @(
   @{ Name = "Order Block"; Pattern = "\[SMC-OB\]\[TEST\].*ALL PASSED" },
   @{ Name = "CISD"; Pattern = "\[SMC-CISD\]\[TEST\].*ALL PASSED" },
