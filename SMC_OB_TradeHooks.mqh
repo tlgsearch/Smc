@@ -32,6 +32,20 @@ private:
    double            m_riskPercent;
    bool              m_beEnabled;
    int               m_bePoints;
+   bool              m_beUseATR;
+   double            m_beATRMult;
+   int               m_beBufferPoints;
+   bool              m_partialEnabled;
+   double            m_partialAtR;
+   double            m_partialClosePct;
+   bool              m_partialDone;
+   bool              m_partialBlockedLogged;
+   bool              m_structureTrailEnabled;
+   int               m_structureTrailBufferPoints;
+   bool              m_exitOnInvalidation;
+   int               m_partialCloses;
+   int               m_structureTrailMoves;
+   int               m_invalidationExits;
    double            m_lots;
    long              m_magic;
    ENUM_TIMEFRAMES   m_obTF;
@@ -128,6 +142,69 @@ private:
             return true;
         }
       return false;
+     }
+
+   string PositionStateKey(const long identifier,const string suffix) const
+     {
+      return StringFormat("SMC_%I64d_%I64d_%I64d_%s",
+                          (long)AccountInfoInteger(ACCOUNT_LOGIN),m_magic,identifier,suffix);
+     }
+
+   double ReadPositionState(const long identifier,const string suffix,const double fallback=0.0) const
+     {
+      string key=PositionStateKey(identifier,suffix);
+      return GlobalVariableCheck(key) ? GlobalVariableGet(key) : fallback;
+     }
+
+   void SavePositionState(void) const
+     {
+      if(m_openPosId<=0)
+         return;
+      GlobalVariableSet(PositionStateKey(m_openPosId,"OB"),(double)m_openObId);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"CISD"),(double)m_openCisdId);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"ATR"),m_openATR);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"ENTRY"),m_openEntryPrice);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"SL"),m_openInitialSL);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"TP"),m_openInitialTP);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"RISK"),m_openRiskPrice);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"VOL"),m_openVolume);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"TIME"),(double)m_openTime);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"PART"),m_partialDone ? 1.0 : 0.0);
+     }
+
+   void DeletePositionState(const long identifier) const
+     {
+      if(identifier<=0)
+         return;
+      string suffixes[]={"OB","CISD","ATR","ENTRY","SL","TP","RISK","VOL","TIME","PART"};
+      for(int i=0;i<ArraySize(suffixes);i++)
+        {
+         string key=PositionStateKey(identifier,suffixes[i]);
+         if(GlobalVariableCheck(key))
+            GlobalVariableDel(key);
+        }
+     }
+
+   bool PartialCloseVolume(const double total,const double percent,
+                           const double minimum,const double step,
+                           double &closeVolume,double &remainingVolume) const
+     {
+      closeVolume=0.0;
+      remainingVolume=0.0;
+      if(total<=0.0 || percent<=0.0 || percent>=100.0 || minimum<=0.0 || step<=0.0)
+         return false;
+      int digits=VolumeDigits(step);
+      double raw=total*percent/100.0;
+      closeVolume=NormalizeDouble(MathFloor(raw/step+1e-9)*step,digits);
+      remainingVolume=NormalizeDouble(total-closeVolume,digits);
+      if(closeVolume<minimum-1e-9 || remainingVolume<minimum-1e-9 ||
+         closeVolume>=total-1e-9)
+        {
+         closeVolume=0.0;
+         remainingVolume=0.0;
+         return false;
+        }
+      return true;
      }
 
    //--- Treat active orders as exposure too, so a PLACED-but-not-filled
@@ -548,12 +625,210 @@ private:
       TimeToStruct(m_openTime,openedParts);
       m_openServerHour=openedParts.hour;
       UpdateOpenExcursions(currentPrice);
+      m_partialDone=false;
+      m_partialBlockedLogged=false;
+      SavePositionState();
+     }
+
+   bool ManageBreakEven(const ulong ticket,const int dir)
+     {
+      if(!m_beEnabled || !PositionSelectByTicket(ticket))
+         return false;
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      if(point<=0.0)
+         return false;
+      double trigger=m_beUseATR ? m_openATR*m_beATRMult : m_bePoints*point;
+      if(trigger<=0.0)
+         return false;
+      double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      double price=(dir==SMC_DIR_BULL) ? bid : ask;
+      if(price<=0.0)
+         return false;
+      double favourable=(dir==SMC_DIR_BULL)
+                        ? price-m_openEntryPrice : m_openEntryPrice-price;
+      if(favourable<trigger)
+         return false;
+
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      double entry=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double buffer=m_beBufferPoints*point;
+      double wanted=NormalizeDouble(entry+(dir==SMC_DIR_BULL ? buffer : -buffer),digits);
+      if(dir==SMC_DIR_BULL && sl>0.0 && wanted<=sl+point*0.5)
+         return false;
+      if(dir==SMC_DIR_BEAR && sl>0.0 && wanted>=sl-point*0.5)
+         return false;
+
+      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
+      if(dir==SMC_DIR_BULL && wanted>=bid-stops)
+         return false;
+      if(dir==SMC_DIR_BEAR && wanted<=ask+stops)
+         return false;
+      if(!ModifyConfirmed(ticket,wanted,tp))
+        {
+         m_last=StringFormat("break-even modification not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+      m_beMoved++;
+      m_last=StringFormat("break-even stop moved to %.*f after %.2f favourable price move; buffer %d points",
+                          digits,wanted,favourable,m_beBufferPoints);
+      Print("[SMC-TRADE] ",m_last);
+      return true;
+     }
+
+   bool ManagePartialProfit(void)
+     {
+      if(!m_partialEnabled || m_partialDone || m_openRiskPrice<=0.0)
+         return false;
+      ulong ticket=0;
+      int dir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
+         return false;
+
+      double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      double price=(dir==SMC_DIR_BULL) ? bid : ask;
+      double target=m_openEntryPrice+(dir==SMC_DIR_BULL ? 1.0 : -1.0)*m_openRiskPrice*m_partialAtR;
+      if(price<=0.0 || (dir==SMC_DIR_BULL && price<target) || (dir==SMC_DIR_BEAR && price>target))
+         return false;
+
+      double current=PositionGetDouble(POSITION_VOLUME);
+      double minimum=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
+      double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+      double closeVolume=0.0,remaining=0.0;
+      if(!PartialCloseVolume(current,m_partialClosePct,minimum,step,closeVolume,remaining))
+        {
+         if(!m_partialBlockedLogged)
+           {
+            m_partialBlockedLogged=true;
+            m_last=StringFormat("partial take-profit unavailable: %.2f%% of %.4f lots cannot leave a broker-valid remainder (min %.4f, step %.4f)",
+                                m_partialClosePct,current,minimum,step);
+            Print("[SMC-TRADE] ",m_last);
+           }
+         return false;
+        }
+
+      bool apiOk=m_trade.PositionClosePartial(ticket,closeVolume);
+      uint rc=m_trade.ResultRetcode();
+      ulong deal=m_trade.ResultDeal();
+      double filled=m_trade.ResultVolume();
+      if(!apiOk || (rc!=TRADE_RETCODE_DONE && rc!=TRADE_RETCODE_DONE_PARTIAL) ||
+         deal==0 || filled<=0.0)
+        {
+         m_last=StringFormat("partial close not confirmed: API=%s retcode %u (%s), deal %I64u volume %.4f",
+                             apiOk ? "true" : "false",rc,m_trade.ResultRetcodeDescription(),deal,filled);
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+      if(!PositionSelectByTicket(ticket))
+        {
+         m_last="partial close unexpectedly removed the entire position; review broker volume rules";
+         Print("[SMC-TRADE][WARNING] ",m_last);
+         return false;
+        }
+      double after=PositionGetDouble(POSITION_VOLUME);
+      if(after>=current-step*0.5)
+        {
+         m_last=StringFormat("partial close response was not reflected in remaining position volume (before %.4f, after %.4f)",
+                             current,after);
+         Print("[SMC-TRADE][WARNING] ",m_last);
+         return false;
+        }
+      m_partialDone=true;
+      m_partialBlockedLogged=false;
+      m_partialCloses++;
+      SavePositionState();
+      m_last=StringFormat("partial take-profit confirmed: closed %.4f lots at %.2fR; %.4f lots remain",
+                          filled,m_partialAtR,after);
+      Print("[SMC-TRADE] ",m_last);
+      return true;
+     }
+
+   bool ManageStructureTrail(const CSMCDetector &det)
+     {
+      if(!m_structureTrailEnabled)
+         return false;
+      ulong ticket=0;
+      int dir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
+         return false;
+      SSwing swing;
+      int swingType=(dir==SMC_DIR_BULL) ? SMC_DIR_BEAR : SMC_DIR_BULL;
+      if(!det.LatestUnbrokenSwing(swingType,swing) ||
+         swing.time<=m_openTime || swing.confirmTime<=m_openTime)
+         return false;
+
+      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+      if(point<=0.0)
+         return false;
+      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
+      double bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      double currentSL=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double wanted=NormalizeDouble(swing.price+
+                     (dir==SMC_DIR_BULL ? -1.0 : 1.0)*m_structureTrailBufferPoints*point,digits);
+      if(dir==SMC_DIR_BULL && currentSL>0.0 && wanted<=currentSL+point*0.5)
+         return false;
+      if(dir==SMC_DIR_BEAR && currentSL>0.0 && wanted>=currentSL-point*0.5)
+         return false;
+      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
+      if(dir==SMC_DIR_BULL && (wanted>=bid-stops || wanted<=0.0))
+         return false;
+      if(dir==SMC_DIR_BEAR && (wanted<=ask+stops || wanted<=0.0))
+         return false;
+      if(!ModifyConfirmed(ticket,wanted,tp))
+        {
+         m_last=StringFormat("structure trailing modification not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+      m_structureTrailMoves++;
+      m_last=StringFormat("structure trailing stop moved to %.*f using confirmed swing %s @ %.*f",
+                          digits,wanted,dir==SMC_DIR_BULL ? "low" : "high",digits,swing.price);
+      Print("[SMC-TRADE] ",m_last);
+      return true;
+     }
+
+   bool CloseOnSetupInvalidation(const long obId,const bool historical)
+     {
+      if(!m_exitOnInvalidation || historical || obId<=0 || obId!=m_openObId)
+         return false;
+      ulong ticket=0;
+      int dir=0;
+      datetime opened=0;
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
+         return false;
+      long identifier=PositionGetInteger(POSITION_IDENTIFIER);
+      if(!CloseConfirmed(ticket,identifier,"setup_invalidated"))
+        {
+         m_last=StringFormat("original setup invalidation close not confirmed: %u (%s)",
+                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
+         Print("[SMC-TRADE] ",m_last);
+         return false;
+        }
+      m_invalidationExits++;
+      m_last=StringFormat("closed position because original Order Block #%I64d was confirmed invalidated",obId);
+      Print("[SMC-TRADE] ",m_last);
+      return true;
      }
 
 public:
                      CSMCTradeEngine(void) : m_enabled(false),m_oppExit(false),m_rr(1.0),
                         m_ride(false),m_alerts(true),m_guard(NULL),m_riskPct(false),
-                        m_riskPercent(0.5),m_beEnabled(false),m_bePoints(100),m_lots(0.01),
+                        m_riskPercent(0.5),m_beEnabled(false),m_bePoints(100),m_beUseATR(false),
+                        m_beATRMult(1.0),m_beBufferPoints(0),m_partialEnabled(false),m_partialAtR(0.75),
+                        m_partialClosePct(50.0),m_partialDone(false),m_partialBlockedLogged(false),
+                        m_structureTrailEnabled(false),m_structureTrailBufferPoints(20),
+                        m_exitOnInvalidation(false),m_partialCloses(0),m_structureTrailMoves(0),
+                        m_invalidationExits(0),m_lots(0.01),
                         m_magic(0),m_obTF(PERIOD_CURRENT),m_ready(false),m_warned(false),
                         m_sent(0),m_closed(0),m_beMoved(0),m_rideExits(0),m_alerted(0),
                         m_openPosId(0),m_openObId(0),m_openScore(0.0),m_openRiskMoney(0.0),
@@ -581,6 +856,20 @@ public:
       m_rr=(rr>0.0 ? rr : 1.0);
       m_beEnabled=beEnabled;
       m_bePoints=(bePoints>0 ? bePoints : 100);
+      m_beUseATR=false;
+      m_beATRMult=1.0;
+      m_beBufferPoints=0;
+      m_partialEnabled=false;
+      m_partialAtR=0.75;
+      m_partialClosePct=50.0;
+      m_partialDone=false;
+      m_partialBlockedLogged=false;
+      m_structureTrailEnabled=false;
+      m_structureTrailBufferPoints=20;
+      m_exitOnInvalidation=false;
+      m_partialCloses=0;
+      m_structureTrailMoves=0;
+      m_invalidationExits=0;
       m_ride=ride;
       m_alerts=alerts;
       m_riskPct=riskPct;
@@ -660,6 +949,33 @@ public:
       if(points>0)
          m_bePoints=points;
      }
+   void ConfigureManagement(const bool useATRBE,const double atrBE,
+                            const int beBufferPoints,const bool partial,
+                            const double partialAtR,const double partialPct,
+                            const bool structureTrail,const int structureBufferPoints,
+                            const bool exitOnInvalidation)
+     {
+      m_beUseATR=useATRBE;
+      m_beATRMult=(atrBE>0.0 ? atrBE : 1.0);
+      m_beBufferPoints=MathMax(0,beBufferPoints);
+      m_partialEnabled=partial;
+      m_partialAtR=(partialAtR>0.0 ? partialAtR : 0.75);
+      m_partialClosePct=(partialPct>0.0 && partialPct<100.0 ? partialPct : 50.0);
+      m_partialBlockedLogged=false;
+      m_structureTrailEnabled=structureTrail;
+      m_structureTrailBufferPoints=MathMax(0,structureBufferPoints);
+      m_exitOnInvalidation=exitOnInvalidation;
+      PrintFormat("[SMC-TRADE] Phase 3 management: BE=%s trigger=%s %.2f ATR / %d pts buffer; partial=%s %.2fR %.1f%%; structure trail=%s buffer=%d; invalidation exit=%s",
+                  m_beEnabled ? "ON" : "OFF",m_beUseATR ? "ATR" : "points",m_beATRMult,m_beBufferPoints,
+                  m_partialEnabled ? "ON" : "OFF",m_partialAtR,m_partialClosePct,
+                  m_structureTrailEnabled ? "ON" : "OFF",m_structureTrailBufferPoints,
+                  m_exitOnInvalidation ? "ON" : "OFF");
+     }
+
+   int PartialCloses(void) const { return m_partialCloses; }
+   int StructureTrailMoves(void) const { return m_structureTrailMoves; }
+   int InvalidationExits(void) const { return m_invalidationExits; }
+
    void SetRideTrend(const bool on)
      {
       if(on!=m_ride)
@@ -766,10 +1082,24 @@ public:
          m_openInitialSL=sl;
          m_openInitialTP=tp;
          m_openRiskPrice=(sl>0.0 ? MathAbs(entry-sl) : 0.0);
-         m_openObId=0;
-         m_openCisdId=0;
+         m_openObId=(long)ReadPositionState(identifier,"OB",0.0);
+         m_openCisdId=(long)ReadPositionState(identifier,"CISD",0.0);
          m_openScore=0.0;
-         m_openATR=0.0;
+         m_openATR=ReadPositionState(identifier,"ATR",0.0);
+         m_partialDone=(ReadPositionState(identifier,"PART",0.0)>0.5);
+         m_partialBlockedLogged=false;
+         double savedEntry=ReadPositionState(identifier,"ENTRY",0.0);
+         double savedSL=ReadPositionState(identifier,"SL",0.0);
+         double savedTP=ReadPositionState(identifier,"TP",0.0);
+         double savedRisk=ReadPositionState(identifier,"RISK",0.0);
+         double savedVolume=ReadPositionState(identifier,"VOL",0.0);
+         double savedTime=ReadPositionState(identifier,"TIME",0.0);
+         if(savedEntry>0.0) m_openEntryPrice=savedEntry;
+         if(savedSL>0.0) m_openInitialSL=savedSL;
+         if(savedTP>0.0) m_openInitialTP=savedTP;
+         if(savedRisk>0.0) m_openRiskPrice=savedRisk;
+         if(savedVolume>0.0) m_openVolume=savedVolume;
+         if(savedTime>0.0) m_openTime=(datetime)savedTime;
          m_openSpreadPoints=0.0;
          m_openServerHour=-1;
          m_openMAEPrice=0.0;
@@ -1400,6 +1730,9 @@ public:
                   m_openObId,netProfit,realisedR,grossProfit,commission+swap+fee,m_openScore,exitReason);
       if(m_guard!=NULL)
          m_guard.OnTradeClosed(netProfit);
+      DeletePositionState(m_openPosId);
+      m_partialDone=false;
+      m_partialBlockedLogged=false;
       m_openPosId=0;
       m_openObId=0;
       m_openCisdId=0;
@@ -1450,46 +1783,24 @@ public:
       return false;
      }
 
-   bool ManageOpenPosition(void)
+   bool ManageOpenPosition(const CSMCDetector &det)
      {
-      if(!m_enabled || !m_beEnabled || !m_ready)
+      if(!m_enabled || !m_ready)
          return false;
       ulong ticket=0;
-      int posDir=0;
+      int dir=0;
       datetime opened=0;
-      if(!FindPosition(ticket,posDir,opened) || !PositionSelectByTicket(ticket))
+      if(!FindPosition(ticket,dir,opened) || !PositionSelectByTicket(ticket))
          return false;
 
-      double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
-      if(point<=0.0)
-         return false;
-      int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
-      double entry=NormalizeDouble(PositionGetDouble(POSITION_PRICE_OPEN),digits);
-      double sl=PositionGetDouble(POSITION_SL);
-      double tp=PositionGetDouble(POSITION_TP);
-      double price=PositionGetDouble(POSITION_PRICE_CURRENT);
-      double profit=(posDir==SMC_DIR_BULL) ? price-entry : entry-price;
-      if(profit<m_bePoints*point)
-         return false;
-      if(sl!=0.0 && ((posDir==SMC_DIR_BULL && sl>=entry) ||
-                     (posDir==SMC_DIR_BEAR && sl<=entry)))
-         return false;
-      double stops=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*point;
-      if(MathAbs(price-entry)<=stops)
-         return false;
-
-      if(!ModifyConfirmed(ticket,entry,tp))
-        {
-         m_last=StringFormat("break-even modification not confirmed: %u (%s)",
-                             m_trade.ResultRetcode(),m_trade.ResultRetcodeDescription());
-         Print("[SMC-TRADE] ",m_last);
-         return false;
-        }
-      m_beMoved++;
-      m_last=StringFormat("stop moved to break even at %.*f (%.0f points in profit)",
-                          digits,entry,profit/point);
-      Print("[SMC-TRADE] ",m_last);
-      return true;
+      bool changed=false;
+      if(m_beEnabled && ManageBreakEven(ticket,dir))
+         changed=true;
+      if(ManagePartialProfit())
+         changed=true;
+      if(ManageStructureTrail(det))
+         changed=true;
+      return changed;
      }
 
    bool RideOpenPosition(const CSMCDetector &det)
@@ -1595,8 +1906,18 @@ public:
       return true;
      }
 
-   void OnDetectorEvent(const SSMCEvent &e,const CSMCDetector &det) { OnOppositeBlockRetest(e,det,false); }
-   void OnZOrderEvent(const SSMCEvent &e,const CSMCDetector &zdet) { OnOppositeBlockRetest(e,zdet,true); }
+   void OnDetectorEvent(const SSMCEvent &e,const CSMCDetector &det)
+     {
+      OnOppositeBlockRetest(e,det,false);
+      if(e.type==SMC_EVT_OB_INVALIDATED)
+         CloseOnSetupInvalidation(e.obId,e.historical);
+     }
+   void OnZOrderEvent(const SSMCEvent &e,const CSMCDetector &zdet)
+     {
+      OnOppositeBlockRetest(e,zdet,true);
+      if(e.type==SMC_EVT_OB_INVALIDATED)
+         CloseOnSetupInvalidation(e.obId,e.historical);
+     }
    void OnCISDEvent(const int type,const long id,const int dir,const datetime t,
                     const double price,const bool historical) { }
    void OnConnectionEvent(const int type,const long setupId,const long obId,const int obKind,
