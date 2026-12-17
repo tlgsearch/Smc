@@ -81,7 +81,7 @@ def main() -> None:
         "SMC_GetClosedATRRatio",
         "SMC_EntrySecondTFDirection",
         "liquidity sweep missing",
-        "stronger-CISD",
+        "strong-confirmation requirement",
         "fresh and tradable",
         "ATR volatility ratio unavailable",
     )
@@ -99,7 +99,7 @@ def main() -> None:
         "InpEntrySecondTF",
     )
     for name in phase2_toggles:
-        if not re.search(rf"^\\s*input\\s+bool\\s+{name}\\s*=\\s*false\\s*;", source, re.MULTILINE):
+        if not re.search(rf"^\s*input\s+bool\s+{name}\s*=\s*false\s*;", source, re.MULTILINE):
             fail(f"Phase 2 filter {name} must be an independently switchable OFF-by-default input")
     print("PASS: six independent Phase 2 entry filters are implemented, self-tested and OFF by default")
 
