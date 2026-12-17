@@ -172,7 +172,7 @@ jobs:
         run: ./scripts/windows-ci/Run-Phase2-CISD-OOS.ps1
 
       - name: Run Phase 6 connection-gate diagnostic comparison
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase6_connection_diagnostics) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase6-connection-diagnostics]')) }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_phase6_connection_diagnostics) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[phase6-connection-diagnostics]')) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'phase6/connection-filter-diagnostics') }}
         shell: pwsh
         env:
           SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
