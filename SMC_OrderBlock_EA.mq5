@@ -1558,9 +1558,10 @@ void TradeConfirmedSetup(const SConnEvent &e)
    double setupScore = 0.0;
    SSMCConfidence setupConfidence;
    ZeroMemory(setupConfidence);
+   double entryReferencePrice = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
+                                                        : SymbolInfoDouble(_Symbol, SYMBOL_BID);
    {
-      double entryPx = (e.dir == SMC_DIR_BULL) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
-                                               : SymbolInfoDouble(_Symbol, SYMBOL_BID);
+      double entryPx = entryReferencePrice;
       double stopPx  = (e.dir == SMC_DIR_BULL) ? ob.bottom : ob.top;
       double riskPx  = MathAbs(entryPx - stopPx);
       setupConfidence = SMC_Confidence(ob, e.trendScore, e.retestNo, e.cisdLevel, e.price,
@@ -1611,6 +1612,7 @@ void TradeConfirmedSetup(const SConnEvent &e)
 
    string filterReason;
    bool filterPassed=SMC_EntryFiltersPass(ob,e,setupCISD,PeriodSeconds(g_obTF),PeriodSeconds(g_cisdTF),
+                                         entryReferencePrice,
                                          InpEntryRequireLiquiditySweep,
                                          InpEntryRequireStrongCISD,
                                          InpEntryCISDMinConfirmATR,
