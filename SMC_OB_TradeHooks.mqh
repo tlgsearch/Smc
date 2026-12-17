@@ -167,6 +167,7 @@ private:
       GlobalVariableSet(PositionStateKey(m_openPosId,"SL"),m_openInitialSL);
       GlobalVariableSet(PositionStateKey(m_openPosId,"TP"),m_openInitialTP);
       GlobalVariableSet(PositionStateKey(m_openPosId,"RISK"),m_openRiskPrice);
+      GlobalVariableSet(PositionStateKey(m_openPosId,"MONEY"),m_openRiskMoney);
       GlobalVariableSet(PositionStateKey(m_openPosId,"VOL"),m_openVolume);
       GlobalVariableSet(PositionStateKey(m_openPosId,"TIME"),(double)m_openTime);
       GlobalVariableSet(PositionStateKey(m_openPosId,"PART"),m_partialDone ? 1.0 : 0.0);
@@ -176,7 +177,7 @@ private:
      {
       if(identifier<=0)
          return;
-      string suffixes[]={"OB","CISD","ATR","ENTRY","SL","TP","RISK","VOL","TIME","PART"};
+      string suffixes[]={"OB","CISD","ATR","ENTRY","SL","TP","RISK","MONEY","VOL","TIME","PART"};
       for(int i=0;i<ArraySize(suffixes);i++)
         {
          string key=PositionStateKey(identifier,suffixes[i]);
@@ -1092,12 +1093,14 @@ public:
          double savedSL=ReadPositionState(identifier,"SL",0.0);
          double savedTP=ReadPositionState(identifier,"TP",0.0);
          double savedRisk=ReadPositionState(identifier,"RISK",0.0);
+         double savedMoney=ReadPositionState(identifier,"MONEY",0.0);
          double savedVolume=ReadPositionState(identifier,"VOL",0.0);
          double savedTime=ReadPositionState(identifier,"TIME",0.0);
          if(savedEntry>0.0) m_openEntryPrice=savedEntry;
          if(savedSL>0.0) m_openInitialSL=savedSL;
          if(savedTP>0.0) m_openInitialTP=savedTP;
          if(savedRisk>0.0) m_openRiskPrice=savedRisk;
+         if(savedMoney>0.0) m_openRiskMoney=savedMoney;
          if(savedVolume>0.0) m_openVolume=savedVolume;
          if(savedTime>0.0) m_openTime=(datetime)savedTime;
          m_openSpreadPoints=0.0;
@@ -1120,7 +1123,8 @@ public:
             m_openMetadataStatus="pending_order_reconciled";
            }
          double recoveredRisk=0.0;
-         if(m_openInitialSL>0.0 && LossAtStop(dir,volume,entry,m_openInitialSL,recoveredRisk))
+         if(m_openRiskMoney<=0.0 && m_openInitialSL>0.0 &&
+            LossAtStop(dir,volume,entry,m_openInitialSL,recoveredRisk))
             m_openRiskMoney=recoveredRisk;
          MqlDateTime openedParts;
          TimeToStruct(opened,openedParts);
