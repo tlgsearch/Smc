@@ -586,10 +586,10 @@ int OnInit(void)
    if(g_persistPanel)
       GlobalVariableSet(fpKey, fpNow);
    SyncTimeframesFromPanel();          // OB / CISD timeframes come from the panel state
-   if(InpEntrySecondTF && PeriodSeconds(InpEntrySecondTF)<=PeriodSeconds(g_cisdTF))
+   if(InpEntrySecondTF && PeriodSeconds(InpEntrySecondTFPeriod)<=PeriodSeconds(g_cisdTF))
      {
       PrintFormat("[SMC-ENTRY] Second timeframe %s must be higher than CISD timeframe %s",
-                  SMC_TFText(InpEntrySecondTF),SMC_TFText(g_cisdTF));
+                  SMC_TFText(InpEntrySecondTFPeriod),SMC_TFText(g_cisdTF));
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -1605,8 +1605,8 @@ void TradeConfirmedSetup(const SConnEvent &e)
    int secondTFSeconds=0;
    if(InpEntrySecondTF)
      {
-      secondTFDirection=SMC_EntrySecondTFDirection(_Symbol,InpEntrySecondTF,InpEntrySecondTFEMAPeriod);
-      secondTFSeconds=PeriodSeconds(InpEntrySecondTF);
+      secondTFDirection=SMC_EntrySecondTFDirection(_Symbol,InpEntrySecondTFPeriod,InpEntrySecondTFEMAPeriod);
+      secondTFSeconds=PeriodSeconds(InpEntrySecondTFPeriod);
      }
 
    string filterReason;
