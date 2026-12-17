@@ -2118,6 +2118,7 @@ string BuildInputSnapshot(void)
    s += "input.DispCandleATRMult=" + DoubleToString(InpDispCandleATRMult, 2) + "\r\n";
    s += "input.DispMinBodyPct=" + DoubleToString(InpDispMinBodyPct, 1) + "\r\n";
    s += "input.DispMinRelStrength=" + DoubleToString(InpDispMinRelStrength, 2) + "\r\n";
+    s += "input.RequireDemoAccount=" + IntegerToString(InpRequireDemoAccount ? 1 : 0) + "\r\n";
    s += "input.RejectLegViolation=" + IntegerToString(InpRejectLegViolation ? 1 : 0) + "\r\n";
    s += "input.EnableBull=" + IntegerToString(InpEnableBull ? 1 : 0) + "\r\n";
    s += "input.EnableBear=" + IntegerToString(InpEnableBear ? 1 : 0) + "\r\n";
