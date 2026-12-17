@@ -1590,8 +1590,7 @@ void TradeConfirmedSetup(const SConnEvent &e)
       int hitCount=g_conn.HitsOfSeq(e.seqId,matchingHits);
       for(int h=0; h<hitCount; h++)
         {
-         if(matchingHits[h].obId==e.obId && matchingHits[h].cisdId==e.cisdId &&
-            matchingHits[h].dir==e.dir && matchingHits[h].confirmTime==e.time)
+         if(matchingHits[h].obId==e.obId && matchingHits[h].cisdId==e.cisdId)
            {
             setupCISD=matchingHits[h].cisd;
             break;
