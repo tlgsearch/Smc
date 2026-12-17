@@ -62,13 +62,20 @@ jobs:
           $installer = Join-Path $env:RUNNER_TEMP "mt5setup.exe"
 
           $downloadUrl = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
-          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer -TimeoutSec 180
           if (-not (Test-Path $installer) -or (Get-Item $installer).Length -lt 100KB) {
             throw "MetaTrader 5 installer download is missing or unexpectedly small."
           }
 
-          # Use MetaQuotes' documented unattended/default installation path.
-          $process = Start-Process -FilePath $installer -ArgumentList "/auto" -Wait -PassThru
+          # Use MetaQuotes' documented unattended/default installation path,
+          # but bound the installer process so a stalled updater cannot occupy
+          # the Windows runner for the full job timeout.
+          $process = Start-Process -FilePath $installer -ArgumentList "/auto" -PassThru
+          if (-not $process.WaitForExit(600000)) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            throw "MetaTrader 5 installer did not exit within 10 minutes."
+          }
+          $process.Refresh()
           $editor = Get-ChildItem -Path $env:ProgramFiles -Filter "metaeditor64.exe" -Recurse -File -ErrorAction SilentlyContinue |
             Select-Object -First 1
           $terminal = Get-ChildItem -Path $env:ProgramFiles -Filter "terminal64.exe" -Recurse -File -ErrorAction SilentlyContinue |
