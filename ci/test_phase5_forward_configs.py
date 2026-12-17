@@ -47,6 +47,7 @@ class Phase5ForwardPresetTests(unittest.TestCase):
             self.assertEqual(values["InpEnableTrading"], "true")
             self.assertEqual(values["InpLots"], "0.01")
             self.assertEqual(values["InpRiskPercentMode"], "false")
+            self.assertEqual(values["InpShowControlPanel"], "true")
             self.assertEqual(values["InpCapitalGuards"], "true")
             self.assertEqual(values["InpGuardDailyLoss"], "2.0")
             self.assertEqual(values["InpGuardWeeklyLoss"], "4.0")
