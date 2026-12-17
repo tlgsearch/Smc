@@ -10,11 +10,6 @@ on:
       - ".github/workflows/smc-windows-mt5-ci.yml"
   workflow_dispatch:
     inputs:
-      run_self_tests:
-        description: Run deterministic MT5 self-tests (already included in CI)
-        required: true
-        default: true
-        type: boolean
       run_gold_backtest:
         description: Run the XAUUSD historical trading test in Strategy Tester
         required: true
