@@ -662,7 +662,6 @@ void OnTick(void)
   {
    g_guard.Update();                   // sticky daily/weekly equity limits and high-water stop
    g_trade.RefreshPendingOrder();
-   g_trade.RetryDeferredEntry(g_detector);       // retry only fresh market-closed entries within the CISD window
    g_trade.SyncPositionTracking();     // recover/reconcile position state before close accounting
    g_trade.FlattenIfAsked();           // carry out an equity-stop flatten; retry until confirmed
    g_trade.RecordClosedTrade();        // write the result of a trade that just closed
@@ -675,6 +674,8 @@ void OnTick(void)
    ProcessNewBars();
    if(ConnActive())
       ProcessConnection();             // after the OB detectors are up to date
+
+   g_trade.RetryDeferredEntry(g_detector); // recheck updated OB state before a deferred retry
 
    if(g_draw)
      {
@@ -690,7 +691,6 @@ void OnTimer(void)
   {
    g_guard.Update();
    g_trade.RefreshPendingOrder();
-   g_trade.RetryDeferredEntry(g_detector);       // timer retries while the chart receives no market ticks
    g_trade.SyncPositionTracking();
    g_trade.FlattenIfAsked();
    g_trade.RecordClosedTrade();
@@ -701,6 +701,7 @@ void OnTimer(void)
    ProcessNewBars();
    if(ConnActive())
       ProcessConnection();
+   g_trade.RetryDeferredEntry(g_detector); // timer retry after detector/connection state refresh
   }
 
 //+------------------------------------------------------------------+
