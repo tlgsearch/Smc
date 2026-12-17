@@ -8,9 +8,9 @@
 //|  produced by the time the CISD confirms. Nothing here looks      |
 //|  forward, so the score cannot repaint.                           |
 //|                                                                  |
-//|  Phase 1 of its life is measurement only: the score is computed  |
-//|  and written to a log, and it does NOT change position size or   |
-//|  any trading decision. The weights below are a starting point,   |
+//|  Measurement remains the default: scores are logged and do not   |
+//|  change entries or position sizing unless the Phase 4 optional  |
+//|  minimum-score gate is explicitly enabled. Weights are unchanged, |
 //|  to be replaced once enough live scores exist to regress against |
 //|  realised R.                                                     |
 //+------------------------------------------------------------------+
