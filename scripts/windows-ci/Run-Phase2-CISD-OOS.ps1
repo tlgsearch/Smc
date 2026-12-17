@@ -56,8 +56,6 @@ $required = [ordered]@{
   InpGuardEquityStop = "12.0"
   InpGuardSpreadPctOfR = "3.0"
   InpGuardVolSpike = "0.0"
-  InpShowControlPanel = "false"
-  InpApplyTheme = "false"
   InpEntryAlert = "false"
 }
 foreach ($key in $required.Keys) {
