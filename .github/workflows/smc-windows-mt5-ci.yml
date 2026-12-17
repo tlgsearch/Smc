@@ -1,5 +1,9 @@
 name: SMC Windows MT5 CI
 
+# Manual dispatch inputs can run the Gold historical validation and Phase 2 A-D
+# comparisons independently. A main-branch commit tagged [gold-backtest] and/or
+# [phase2-comparison] also starts the corresponding Strategy Tester-only pass.
+
 on:
   push:
     branches: [main]
