@@ -81,7 +81,7 @@ def main() -> None:
         "SMC_GetClosedATRRatio",
         "SMC_EntrySecondTFDirection",
         "liquidity sweep missing",
-        "strong-confirmation requirement",
+        "confirmed CISD hit not found",
         "fresh and tradable",
         "ATR volatility ratio unavailable",
     )
