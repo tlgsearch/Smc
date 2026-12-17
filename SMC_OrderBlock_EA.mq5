@@ -1586,8 +1586,8 @@ void TradeConfirmedSetup(const SConnEvent &e)
       PrintFormat("[SMC-TRADE] confirmed setup skipped: Order Block #%I64d not found", e.obId);
       return;
      }
-   //--- Score the setup for measurement. Phase 1: logged, never acted on, so the
-   //--- weights can be fitted against realised R before they touch position size.
+   //--- Score and log every confirmed setup before optional entry filters.
+   //--- Phase 4 keeps the score floor OFF by default; no score weight changes here.
    double setupScore = 0.0;
    SSMCConfidence setupConfidence;
    ZeroMemory(setupConfidence);
