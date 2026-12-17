@@ -1256,7 +1256,8 @@ public:
             m_openConfidence=m_pendingConfidence;
             m_openATR=m_pendingATR;
             m_openSpreadPoints=m_pendingSpreadPoints;
-            m_openMetadataStatus="pending_order_reconciled";
+            if(m_openMetadataStatus!="pending_order_reconciled_no_live_sample")
+               m_openMetadataStatus="pending_order_reconciled";
             m_sent++;
             m_last=StringFormat("placed order %I64u confirmed from deal history; position %I64d reconciled",
                                 order,positionId);
