@@ -119,6 +119,7 @@ jobs:
           SMC_MT5_DEMO_LOGIN: ${{ secrets.SMC_MT5_DEMO_LOGIN }}
           SMC_MT5_DEMO_PASSWORD: ${{ secrets.SMC_MT5_DEMO_PASSWORD }}
           SMC_MT5_DEMO_SERVER: ${{ secrets.SMC_MT5_DEMO_SERVER }}
+          SMC_GOLD_TEST_SYMBOL: XAUUSD
         run: |
           New-Item -ItemType Directory -Force -Path (Join-Path $env:MT5_INSTALL_PATH "MQL5/Experts") | Out-Null
           ./scripts/windows-ci/Run-SelfTests.ps1
