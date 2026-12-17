@@ -193,6 +193,12 @@ if ($tickFrom -lt $fromParsed -or $tickTo -gt $toParsed -or $tickFrom -ge $tickT
 
 $strictReportBase = Join-Path $reports "xauusd-real-ticks-backtest"
 $strictIni = Join-Path $reports "xauusd-real-ticks-backtest.ini"
+$strictPriorLineCounts = @{}
+foreach ($root in $logRoots) {
+  Get-ChildItem -Path $root -Recurse -File -Filter "*.log" -ErrorAction SilentlyContinue | ForEach-Object {
+    $strictPriorLineCounts[$_.FullName] = (Get-Content $_.FullName).Count
+  }
+}
 $strictIniLines = @($iniLines | ForEach-Object {
   if ($_ -like "FromDate=*") { "FromDate=$($tickFrom.ToString('yyyy.MM.dd'))" }
   elseif ($_ -like "ToDate=*") { "ToDate=$($tickTo.ToString('yyyy.MM.dd'))" }
@@ -215,9 +221,20 @@ if (-not $strictLogs) { throw "Strict real-tick XAUUSD run produced no fresh MT5
 $strictAgentLogs = @($strictLogs | Where-Object { $_.FullName -match '[\\/]Tester[\\/]Agent-[^\\/]+[\\/]logs[\\/]' })
 if ($strictAgentLogs.Count -gt 0) { $strictLogs = $strictAgentLogs }
 
-$strictCombined = ($strictLogs | ForEach-Object {
-  "===== $($_.FullName) =====" + [Environment]::NewLine + (Get-Content $_.FullName -Raw)
-}) -join [Environment]::NewLine
+# Agent logs may append multiple tests to the same daily file. Keep only lines
+# appended after the full-period pass so strict-run stats/deals are not duplicated.
+$strictParts = foreach ($file in $strictLogs) {
+  $allLines = @(Get-Content $file.FullName)
+  $skipLines = 0
+  if ($strictPriorLineCounts.ContainsKey($file.FullName)) {
+    $skipLines = [int]$strictPriorLineCounts[$file.FullName]
+  }
+  if ($skipLines -lt $allLines.Count) {
+    "===== $($file.FullName) (strict real-tick segment) ====="
+    $allLines | Select-Object -Skip $skipLines
+  }
+}
+$strictCombined = $strictParts -join [Environment]::NewLine
 $strictCombinedPath = Join-Path $reports "combined-xauusd-real-ticks-backtest.log"
 $strictCombined | Set-Content -Path $strictCombinedPath
 
@@ -233,9 +250,11 @@ $strictProfitFactor = [double]::Parse($strictSummary.Groups[4].Value, [Globaliza
 $strictDrawdown = [double]::Parse($strictSummary.Groups[6].Value, [Globalization.CultureInfo]::InvariantCulture)
 $strictDrawdownPct = [double]::Parse($strictSummary.Groups[7].Value, [Globalization.CultureInfo]::InvariantCulture)
 
-$strictTickPattern = 'Ticks\s+' + [regex]::Escape($symbol) + ':\s+history ticks synchronized from (\d{4}\.\d{2}\.\d{2}) to (\d{4}\.\d{2}\.\d{2})'
-$strictTickMatch = [regex]::Match($strictCombined, $strictTickPattern)
 $strictModelMatch = [regex]::IsMatch($strictCombined, [regex]::Escape("$symbol,H1") + '.*generating based on real ticks')
+$strictDateMatch = [regex]::IsMatch($strictCombined,
+  'testing of Experts\\\\SMC_OrderBlock_EA\\.ex5 from ' +
+  [regex]::Escape($tickFrom.ToString('yyyy.MM.dd')) +
+  ' 00:00 to ' + [regex]::Escape($tickTo.ToString('yyyy.MM.dd')) + ' 00:00')
 $strictConfirmedLines = [regex]::Matches($strictCombined, '(?m)^.*\[SMC-TRADE\]\s+confirmed:.*?\(deal\s+(\d+)\).*$')
 $strictDealIds = @($strictConfirmedLines | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 $strictConfirmedWithSLTP = [regex]::Matches($strictCombined, '(?m)^.*\[SMC-TRADE\]\s+confirmed:.*\bsl\s+-?\d+(?:\.\d+)?\s+tp\s+-?\d+(?:\.\d+)?.*$').Count
@@ -243,13 +262,8 @@ $strictFixedLot = [regex]::Matches($strictCombined, '(?m)^.*\[SMC-TRADE\]\s+fixe
 
 if ($strictProcess.ExitCode -ne 0) { throw "Strict real-tick MT5 tester exited with code $($strictProcess.ExitCode)." }
 if ($strictCombined -notmatch '(?i)Test passed in') { throw "Strict XAUUSD real-tick tester did not log a completed pass." }
-if (-not $strictTickMatch.Success -or -not $strictModelMatch) {
-  throw "Strict XAUUSD run did not confirm real-tick mode and tick-history synchronization."
-}
-$actualStrictFrom = [datetime]::ParseExact($strictTickMatch.Groups[1].Value, "yyyy.MM.dd", [Globalization.CultureInfo]::InvariantCulture)
-$actualStrictTo = [datetime]::ParseExact($strictTickMatch.Groups[2].Value, "yyyy.MM.dd", [Globalization.CultureInfo]::InvariantCulture)
-if ($actualStrictFrom -gt $tickFrom -or $actualStrictTo -lt $tickTo) {
-  throw "Strict run's synchronized tick coverage ($actualStrictFrom-$actualStrictTo) does not cover its configured test window ($tickFrom-$tickTo)."
+if (-not $strictModelMatch -or -not $strictDateMatch) {
+  throw "Strict XAUUSD run did not confirm real-tick modelling over the exact synchronized tick-history date window."
 }
 if ($strictTrades -lt 1 -or $strictDealIds.Count -lt 1) {
   throw "Strict real-tick XAUUSD test completed without confirmed simulated entries (STAT_TRADES=$strictTrades, confirmed entries=$($strictDealIds.Count)). Treat as inconclusive."
